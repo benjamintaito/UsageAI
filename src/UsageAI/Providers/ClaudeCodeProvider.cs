@@ -30,7 +30,7 @@ public sealed class ClaudeCodeProvider : IUsageProvider
 
     public ClaudeCodeProvider(HttpClient http) : this(http,
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"),
-        "claude", "Claude Code (organización)") { }
+        "claude", "Claude Code (organization)") { }
 
     public ClaudeCodeProvider(HttpClient http, string configDirectory, string id, string displayName)
     {
@@ -69,13 +69,13 @@ public sealed class ClaudeCodeProvider : IUsageProvider
             if (!seen.Add(path)) continue;
             if (string.Equals(path, defaultDirectory, StringComparison.OrdinalIgnoreCase))
             {
-                result.Add(new ClaudeCodeProvider(http, path, "claude", "Claude Code (organización)"));
+                result.Add(new ClaudeCodeProvider(http, path, "claude", "Claude Code (organization)"));
                 continue;
             }
             var directoryName = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             var slug = directoryName.StartsWith(".claude-", StringComparison.OrdinalIgnoreCase)
                 ? directoryName[8..] : directoryName;
-            if (string.IsNullOrWhiteSpace(slug)) slug = "perfil";
+            if (string.IsNullOrWhiteSpace(slug)) slug = "profile";
             slug = slug.Replace('-', ' ').Replace('_', ' ');
             result.Add(new ClaudeCodeProvider(http, path, ProfileId(path), $"Claude Code ({slug})"));
         }
@@ -98,11 +98,11 @@ public sealed class ClaudeCodeProvider : IUsageProvider
         catch (FileNotFoundException)
         {
             return ProviderSnapshot.NeedsAuth(Id, DisplayName,
-                "No se encontró sesión de Claude Code. Ejecutá `claude` para iniciar sesión.");
+                "No Claude Code session found. Run `claude` to sign in.");
         }
         catch (Exception ex)
         {
-            return ProviderSnapshot.Failed(Id, DisplayName, $"No se pudo leer .credentials.json: {ex.Message}");
+            return ProviderSnapshot.Failed(Id, DisplayName, $"Could not read .credentials.json: {ex.Message}");
         }
 
         if (credentials.IsExpired)
@@ -111,7 +111,7 @@ public sealed class ClaudeCodeProvider : IUsageProvider
             // runs. The honest thing is to say "old reading", not demand a
             // sign-in that may not be needed.
             return ProviderSnapshot.Expired(Id, DisplayName,
-                "El token expiró; se refrescará solo la próxima vez que uses Claude Code.");
+                "The token expired; it will refresh only the next time you use Claude Code.");
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Get, Endpoint);
@@ -127,7 +127,7 @@ public sealed class ClaudeCodeProvider : IUsageProvider
         }
         catch (Exception ex)
         {
-            return ProviderSnapshot.Failed(Id, DisplayName, $"Error de red: {ex.Message}");
+            return ProviderSnapshot.Failed(Id, DisplayName, $"Network error: {ex.Message}");
         }
 
         using (response)
@@ -135,7 +135,7 @@ public sealed class ClaudeCodeProvider : IUsageProvider
             if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
             {
                 return ProviderSnapshot.NeedsAuth(Id, DisplayName,
-                    "Claude Code rechazó el token. Volvé a iniciar sesión con `claude`.");
+                    "Claude Code rejected the token. Sign in again with `claude`.");
             }
             if ((int)response.StatusCode == 429)
             {
@@ -146,7 +146,7 @@ public sealed class ClaudeCodeProvider : IUsageProvider
             }
             if (!response.IsSuccessStatusCode)
             {
-                return ProviderSnapshot.Failed(Id, DisplayName, $"La API respondió {(int)response.StatusCode}");
+                return ProviderSnapshot.Failed(Id, DisplayName, $"The API responded {(int)response.StatusCode}");
             }
 
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
@@ -158,19 +158,19 @@ public sealed class ClaudeCodeProvider : IUsageProvider
             }
             catch (Exception ex)
             {
-                return ProviderSnapshot.Failed(Id, DisplayName, $"Respuesta inesperada: {ex.Message}");
+                return ProviderSnapshot.Failed(Id, DisplayName, $"Unexpected response: {ex.Message}");
             }
 
             if (payload is null)
             {
-                return ProviderSnapshot.Failed(Id, DisplayName, "Respuesta vacía");
+                return ProviderSnapshot.Failed(Id, DisplayName, "Empty response");
             }
 
             var windows = BuildWindows(payload);
             if (windows.Count == 0)
             {
                 return new ProviderSnapshot(Id, DisplayName, ProviderStatus.NothingMetered, windows,
-                    Message: "Sin ventanas de uso reportadas");
+                    Message: "No usage windows reported");
             }
 
             return new ProviderSnapshot(Id, DisplayName, ProviderStatus.Ok, windows, HeadlineId: "session");
@@ -186,11 +186,11 @@ public sealed class ClaudeCodeProvider : IUsageProvider
 
         var json = File.ReadAllText(_credentialsPath);
         var doc = JsonSerializer.Deserialize<CredentialsFile>(json, JsonOptions)
-                  ?? throw new InvalidDataException("JSON vacío");
-        var oauth = doc.ClaudeAiOauth ?? throw new InvalidDataException("Falta claudeAiOauth");
+                  ?? throw new InvalidDataException("Empty JSON");
+        var oauth = doc.ClaudeAiOauth ?? throw new InvalidDataException("Missing claudeAiOauth");
 
         return new Credentials(
-            oauth.AccessToken ?? throw new InvalidDataException("Falta accessToken"),
+            oauth.AccessToken ?? throw new InvalidDataException("Missing accessToken"),
             DateTimeOffset.FromUnixTimeMilliseconds((long)oauth.ExpiresAt),
             oauth.SubscriptionType);
     }
@@ -221,11 +221,11 @@ public sealed class ClaudeCodeProvider : IUsageProvider
 
         // The named windows can still carry a reading the array has already
         // dropped, right when it just rolled over — see the Swift original.
-        MergeNamed(payload.FiveHour, "session", "Sesión actual");
-        MergeNamed(payload.SevenDay, "weekly_all", "Límite semanal");
-        MergeNamed(payload.SevenDayOpus, "weekly_opus", "Semanal · Opus");
-        MergeNamed(payload.SevenDaySonnet, "weekly_sonnet", "Semanal · Sonnet");
-        MergeNamed(payload.SevenDayOAuthApps, "weekly_oauth_apps", "Semanal · apps OAuth");
+        MergeNamed(payload.FiveHour, "session", "Current session");
+        MergeNamed(payload.SevenDay, "weekly_all", "Weekly limit");
+        MergeNamed(payload.SevenDayOpus, "weekly_opus", "Weekly · Opus");
+        MergeNamed(payload.SevenDaySonnet, "weekly_sonnet", "Weekly · Sonnet");
+        MergeNamed(payload.SevenDayOAuthApps, "weekly_oauth_apps", "Weekly · OAuth apps");
 
         return windows
             .OrderBy(w => RankForDisplay(w.Id))
@@ -242,11 +242,11 @@ public sealed class ClaudeCodeProvider : IUsageProvider
 
     private static string LabelForKind(string? kind) => kind switch
     {
-        "session" => "Sesión actual",
-        "weekly_all" => "Límite semanal",
+        "session" => "Current session",
+        "weekly_all" => "Weekly limit",
         "weekly_opus" => "Opus",
         "weekly_sonnet" => "Sonnet",
-        null => "Uso",
+        null => "Usage",
         _ => kind.Replace("weekly_", "").Replace("_", " "),
     };
 

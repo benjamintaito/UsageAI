@@ -37,7 +37,7 @@ internal static class UsageBackoffChecks
             Require(Fetch().NextAttemptAt == clock.Now.AddHours(2), "Server's longer Retry-After must not be capped");
             clock.Advance(120);
             inner.Response = new ProviderSnapshot(inner.Id, inner.DisplayName, ProviderStatus.Ok,
-                new[] { new LimitWindow("session", "Sesión", .12, clock.Now.AddHours(4)) });
+                new[] { new LimitWindow("session", "Session", .12, clock.Now.AddHours(4)) });
             var ok = Fetch();
             Require(ok.Status == ProviderStatus.Ok && ok.NextAttemptAt is null, "Success must restore usage");
             var calls = inner.Calls;
@@ -73,7 +73,7 @@ internal static class UsageBackoffChecks
     private sealed class FakeProvider : IUsageProvider
     {
         public string Id => "test-claude";
-        public string DisplayName => "Claude Code (organización)";
+        public string DisplayName => "Claude Code (organization)";
         public int Calls { get; private set; }
         public ProviderSnapshot Response { get; set; } = null!;
         public async Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken)

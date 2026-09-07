@@ -1,34 +1,34 @@
-# Perfiles de Claude Code en Windows
+# Claude Code profiles on Windows
 
-UsageAI consulta el perfil principal de Claude Code en `%USERPROFILE%\.claude` y descubre perfiles
-adicionales autenticados cuyas carpetas se llamen `.claude-*`.
+UsageAI queries the main Claude Code profile at `%USERPROFILE%\.claude` and auto-discovers any
+additional authenticated profiles whose folder is named `.claude-*`.
 
-## Crear el perfil personal
+## Creating a personal profile
 
-Abrí una ventana nueva de PowerShell y ejecutá:
+Open a new PowerShell window and run:
 
 ```powershell
 $env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-personal"
 claude
 ```
 
-Si Claude Code no solicita iniciar sesión, escribí `/login`. Completá el acceso en el navegador con
-la cuenta personal. Claude Code guardará esa sesión dentro de `.claude-personal`, separada de la
-cuenta principal.
+If Claude Code doesn't ask you to sign in, type `/login`. Complete the sign-in in the browser with
+your personal account. Claude Code will store that session inside `.claude-personal`, separate
+from the main account.
 
-No hace falta definir la variable de forma permanente. Al limitarla a esa ventana, una terminal
-normal continúa usando `%USERPROFILE%\.claude`, mientras la terminal configurada usa el perfil
-personal. Para volver a abrir el perfil personal, repetí las dos líneas anteriores.
+You don't need to set the variable permanently. By scoping it to that window, a normal terminal
+keeps using `%USERPROFILE%\.claude`, while the configured terminal uses the personal profile. To
+reopen the personal profile later, repeat the two lines above.
 
-## Aparición en UsageAI
+## Showing up in UsageAI
 
-Después de que exista `%USERPROFILE%\.claude-personal\.credentials.json`, UsageAI agrega
-**Claude Code (personal)** en la siguiente actualización, que ocurre como máximo en 60 segundos.
-También se puede usar **Actualizar ahora** desde el menú del ícono. No hace falta reiniciar UsageAI.
+Once `%USERPROFILE%\.claude-personal\.credentials.json` exists, UsageAI adds **Claude Code
+(personal)** on its next refresh, which happens at most 60 seconds later. You can also use
+**Refresh now** from the tray menu. No need to restart UsageAI.
 
-Cada perfil conserva su propio estado de consulta y su propia espera cuando la API responde con
-HTTP 429. Los porcentajes corresponden a la cuenta autenticada en cada carpeta. Si dos perfiles se
-autentican por accidente con la misma cuenta, ambos mostrarán la misma cuota.
+Each profile keeps its own query state and its own backoff when the API responds with HTTP 429.
+Percentages correspond to the account authenticated in each folder. If two profiles are
+accidentally authenticated with the same account, both will show the same quota.
 
-La ubicación de credenciales y el uso de `CLAUDE_CONFIG_DIR` están documentados por Anthropic en
-[Autenticación de Claude Code](https://code.claude.com/docs/en/team).
+Credential location and the use of `CLAUDE_CONFIG_DIR` are documented by Anthropic in
+[Claude Code authentication](https://code.claude.com/docs/en/team).

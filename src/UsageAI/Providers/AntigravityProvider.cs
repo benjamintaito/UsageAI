@@ -44,18 +44,18 @@ public sealed class AntigravityProvider : IUsageProvider
         try
         {
             credential = ReadCredential() ??
-                throw new FileNotFoundException("No se encontró la credencial de Antigravity");
+                throw new FileNotFoundException("Antigravity credential not found");
         }
         catch (Exception ex)
         {
             return ProviderSnapshot.NeedsAuth(Id, DisplayName,
-                $"No se encontró sesión de Antigravity ({ex.Message}). Iniciá sesión en la app.");
+                $"No Antigravity session found ({ex.Message}). Sign in via the app.");
         }
 
         if (credential.IsExpired)
         {
             return ProviderSnapshot.Expired(Id, DisplayName,
-                "El token expiró; Antigravity lo refrescará solo la próxima vez que se use.");
+                "The token expired; Antigravity will refresh it only the next time it's used.");
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Post, LoadCodeAssistEndpoint)
@@ -73,14 +73,14 @@ public sealed class AntigravityProvider : IUsageProvider
         }
         catch (Exception ex)
         {
-            return ProviderSnapshot.Failed(Id, DisplayName, $"Error de red: {ex.Message}");
+            return ProviderSnapshot.Failed(Id, DisplayName, $"Network error: {ex.Message}");
         }
 
         using (response)
         {
             if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
             {
-                return ProviderSnapshot.NeedsAuth(Id, DisplayName, "Antigravity rechazó la sesión.");
+                return ProviderSnapshot.NeedsAuth(Id, DisplayName, "Antigravity rejected the session.");
             }
             if ((int)response.StatusCode == 429)
             {
@@ -89,7 +89,7 @@ public sealed class AntigravityProvider : IUsageProvider
             }
             if (!response.IsSuccessStatusCode)
             {
-                return ProviderSnapshot.Failed(Id, DisplayName, $"La API respondió {(int)response.StatusCode}");
+                return ProviderSnapshot.Failed(Id, DisplayName, $"The API responded {(int)response.StatusCode}");
             }
 
             // 1) Antigravity's own language server, if it is running.
@@ -106,7 +106,7 @@ public sealed class AntigravityProvider : IUsageProvider
             // changes on every launch.
             if (_everBridged)
             {
-                return ProviderSnapshot.Expired(Id, DisplayName, "Antigravity no está abierto ahora mismo.");
+                return ProviderSnapshot.Expired(Id, DisplayName, "Antigravity is not open right now.");
             }
 
             // 3) Google directly — works only for a licensed (non-personal) account.
@@ -121,8 +121,8 @@ public sealed class AntigravityProvider : IUsageProvider
             // labelled as a count with no limit, never a fabricated percentage.
             var activity = AntigravityActivity.Read();
             var label = activity.RequestsToday > 0
-                ? "Solicitudes hoy · sin límite publicado"
-                : "Sin solicitudes hoy";
+                ? "Requests today · no published limit"
+                : "No requests today";
             return new ProviderSnapshot(Id, DisplayName, ProviderStatus.Ok,
                 new[] { new LimitWindow("requests", label, null, null, activity.RequestsToday) });
         }
@@ -203,7 +203,7 @@ public sealed class AntigravityProvider : IUsageProvider
             if (bucket.Used is not (>= 0)) continue;
             if (bucket.Used > bucket.Limit * 1.5) continue;
 
-            var label = bucket.DisplayName ?? bucket.Name ?? "Uso";
+            var label = bucket.DisplayName ?? bucket.Name ?? "Usage";
             windows.Add(new LimitWindow(
                 bucket.Name ?? label, AntigravityBridge.LabelForBucket(bucket.Name, label),
                 bucket.Used.Value / bucket.Limit.Value,

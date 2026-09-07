@@ -15,7 +15,7 @@ internal static class Program
 /// <summary>
 /// Owns the tray icon, the flyout, and the polling loop's lifetime. There is
 /// no main window — the process lives entirely as a <see cref="NotifyIcon"/>
-/// until "Salir" is chosen.
+/// until "Exit" is chosen.
 /// </summary>
 internal sealed class TrayApplicationContext : ApplicationContext
 {
@@ -29,12 +29,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
     public TrayApplicationContext()
     {
         var menu = new ContextMenuStrip();
-        var refreshItem = new ToolStripMenuItem("Actualizar ahora", null, async (_, _) => await _store.RefreshAsync());
-        _startupMenuItem = new ToolStripMenuItem("Iniciar con Windows", null, OnToggleStartup)
+        var refreshItem = new ToolStripMenuItem("Refresh now", null, async (_, _) => await _store.RefreshAsync());
+        _startupMenuItem = new ToolStripMenuItem("Start with Windows", null, OnToggleStartup)
         {
             Checked = StartupManager.IsEnabled(),
         };
-        var exitItem = new ToolStripMenuItem("Salir", null, (_, _) => ExitThread());
+        var exitItem = new ToolStripMenuItem("Exit", null, (_, _) => ExitThread());
 
         menu.Items.Add(refreshItem);
         menu.Items.Add(_startupMenuItem);
@@ -44,7 +44,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _trayIcon = new NotifyIcon
         {
             Icon = SystemIcons.Application,
-            Text = "UsageAI — esperando la primera lectura…",
+            Text = "UsageAI — waiting for the first reading…",
             Visible = true,
             ContextMenuStrip = menu,
         };

@@ -150,11 +150,11 @@ public static class AntigravityBridge
 
     public static string LabelForBucket(string? id, string? displayName)
     {
-        var label = string.IsNullOrWhiteSpace(displayName) ? "Uso" : displayName;
+        var label = string.IsNullOrWhiteSpace(displayName) ? "Usage" : displayName;
         if (id?.EndsWith("-5h", StringComparison.OrdinalIgnoreCase) == true)
-            return $"{label} · límite de 5h";
+            return $"{label} · 5h limit";
         if (id?.EndsWith("-weekly", StringComparison.OrdinalIgnoreCase) == true)
-            return $"{label} · límite semanal";
+            return $"{label} · weekly limit";
         return label;
     }
 

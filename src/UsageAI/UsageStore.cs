@@ -9,8 +9,8 @@ namespace UsageAI;
 /// </summary>
 public sealed class UsageStore : IDisposable
 {
-    // El proveedor se conserva implementado para poder reactivarlo más adelante,
-    // pero no se registra ni aparece en el panel mientras esta opción sea falsa.
+    // The provider stays implemented so it can be re-enabled later; it is
+    // not registered or shown in the panel while this flag is false.
     private static readonly bool EnableAntigravity = false;
 
     public event EventHandler? SnapshotsUpdated;
@@ -67,7 +67,7 @@ public sealed class UsageStore : IDisposable
     {
         if (!await _refreshGate.WaitAsync(0).ConfigureAwait(false))
         {
-            // A refresh is already running (manual "actualizar ahora" while
+            // A refresh is already running (manual "refresh now" while
             // the timer also fired) — skip rather than pile up requests.
             return;
         }

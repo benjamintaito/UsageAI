@@ -33,5 +33,5 @@ public static class StartupManager
     }
 
     private static string ExecutablePath => Environment.ProcessPath
-        ?? throw new InvalidOperationException("No se pudo determinar la ruta del ejecutable");
+        ?? throw new InvalidOperationException("Could not determine the executable path");
 }

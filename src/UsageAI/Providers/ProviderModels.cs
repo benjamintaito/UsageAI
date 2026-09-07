@@ -53,5 +53,5 @@ public sealed record ProviderSnapshot(
 
     public static ProviderSnapshot Limited(string id, string displayName, TimeSpan retryAfter) =>
         new(id, displayName, ProviderStatus.RateLimited, Array.Empty<LimitWindow>(),
-            Message: "La consulta de uso recibió un límite de solicitudes (429). No confirma que hayas agotado tu cuota.", RetryAfter: retryAfter);
+            Message: "The usage check hit a rate limit (429). This does not confirm your quota is exhausted.", RetryAfter: retryAfter);
 }

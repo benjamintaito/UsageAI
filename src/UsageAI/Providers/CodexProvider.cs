@@ -39,11 +39,11 @@ public sealed class CodexProvider : IUsageProvider
         catch (FileNotFoundException)
         {
             return ProviderSnapshot.NeedsAuth(Id, DisplayName,
-                "No se encontró sesión de Codex. Iniciá sesión en la app o CLI de Codex.");
+                "No Codex session found. Sign in via the Codex app or CLI.");
         }
         catch (Exception ex)
         {
-            return ProviderSnapshot.Failed(Id, DisplayName, $"No se pudo leer auth.json: {ex.Message}");
+            return ProviderSnapshot.Failed(Id, DisplayName, $"Could not read auth.json: {ex.Message}");
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Get, Endpoint);
@@ -61,14 +61,14 @@ public sealed class CodexProvider : IUsageProvider
         }
         catch (Exception ex)
         {
-            return ProviderSnapshot.Failed(Id, DisplayName, $"Error de red: {ex.Message}");
+            return ProviderSnapshot.Failed(Id, DisplayName, $"Network error: {ex.Message}");
         }
 
         using (response)
         {
             if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
             {
-                return ProviderSnapshot.NeedsAuth(Id, DisplayName, "Codex rechazó la sesión. Volvé a iniciar sesión.");
+                return ProviderSnapshot.NeedsAuth(Id, DisplayName, "Codex rejected the session. Sign in again.");
             }
             if ((int)response.StatusCode == 429)
             {
@@ -77,7 +77,7 @@ public sealed class CodexProvider : IUsageProvider
             }
             if (!response.IsSuccessStatusCode)
             {
-                return ProviderSnapshot.Failed(Id, DisplayName, $"La API respondió {(int)response.StatusCode}");
+                return ProviderSnapshot.Failed(Id, DisplayName, $"The API responded {(int)response.StatusCode}");
             }
 
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
@@ -89,14 +89,14 @@ public sealed class CodexProvider : IUsageProvider
             }
             catch (Exception ex)
             {
-                return ProviderSnapshot.Failed(Id, DisplayName, $"Respuesta inesperada: {ex.Message}");
+                return ProviderSnapshot.Failed(Id, DisplayName, $"Unexpected response: {ex.Message}");
             }
 
             var windows = BuildWindows(payload);
             if (windows.Count == 0)
             {
                 return new ProviderSnapshot(Id, DisplayName, ProviderStatus.NothingMetered, windows,
-                    Message: "Codex no reportó ventanas de uso");
+                    Message: "Codex reported no usage windows");
             }
 
             return new ProviderSnapshot(Id, DisplayName, ProviderStatus.Ok, windows, HeadlineId: windows[0].Id);
@@ -112,12 +112,12 @@ public sealed class CodexProvider : IUsageProvider
 
         var json = File.ReadAllText(_authPath);
         var auth = JsonSerializer.Deserialize<AuthFile>(json, JsonOptions)
-                   ?? throw new InvalidDataException("JSON vacío");
-        var tokens = auth.Tokens ?? throw new InvalidDataException("Falta tokens");
+                   ?? throw new InvalidDataException("Empty JSON");
+        var tokens = auth.Tokens ?? throw new InvalidDataException("Missing tokens");
 
         if (string.IsNullOrWhiteSpace(tokens.AccessToken) || string.IsNullOrWhiteSpace(tokens.AccountId))
         {
-            throw new InvalidDataException("access_token o account_id vacíos");
+            throw new InvalidDataException("access_token or account_id empty");
         }
 
         return new Credential(tokens.AccessToken, tokens.AccountId);
@@ -151,16 +151,16 @@ public sealed class CodexProvider : IUsageProvider
 
     private static string LabelFor(double windowSeconds, string fallback)
     {
-        if (windowSeconds <= 0) return fallback == "primary" ? "Sesión actual" : "Ventana larga";
+        if (windowSeconds <= 0) return fallback == "primary" ? "Current session" : "Long window";
         var minutes = windowSeconds / 60.0;
-        if (minutes < 60) return $"Límite de {(int)minutes}m";
-        if (minutes < 60 * 24) return $"Límite de {(int)(minutes / 60)}h";
+        if (minutes < 60) return $"{(int)minutes}m limit";
+        if (minutes < 60 * 24) return $"{(int)(minutes / 60)}h limit";
         var days = (int)Math.Round(minutes / (60 * 24));
         return days switch
         {
-            7 => "Límite semanal",
-            30 => "Límite mensual",
-            _ => $"Límite de {days}d",
+            7 => "Weekly limit",
+            30 => "Monthly limit",
+            _ => $"{days}d limit",
         };
     }
 

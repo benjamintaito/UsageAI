@@ -18,7 +18,7 @@ internal static class ClaudeProfileChecks
             var profiles = ClaudeCodeProvider.Discover(http, root, custom);
             void Require(bool ok, string why) { if (!ok) throw new InvalidOperationException(why); }
             Require(profiles.Count == 3, "Default, authenticated discovered, and explicit profiles must be included");
-            Require(profiles[0].Id == "claude" && profiles[0].DisplayName == "Claude Code (organización)",
+            Require(profiles[0].Id == "claude" && profiles[0].DisplayName == "Claude Code (organization)",
                 "Default profile identity must stay compatible");
             Require(profiles.Any(p => p.ConfigDirectory == Path.GetFullPath(personal) &&
                                       p.DisplayName == "Claude Code (personal)"),

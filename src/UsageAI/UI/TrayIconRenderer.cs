@@ -51,7 +51,7 @@ public static class TrayIconRenderer
 
     public static string TooltipFor(IReadOnlyList<ProviderSnapshot> snapshots)
     {
-        if (snapshots.Count == 0) return "UsageAI — esperando la primera lectura…";
+        if (snapshots.Count == 0) return "UsageAI — waiting for the first reading…";
 
         var lines = snapshots.Select(DescribeLine);
         // NotifyIcon truncates tooltips beyond 127 characters on older
@@ -69,10 +69,10 @@ public static class TrayIconRenderer
                 $"{snapshot.DisplayName} {fraction * 100:0}%",
             ProviderStatus.Ok when headline?.UsedCount is { } count =>
                 $"{snapshot.DisplayName} {count}",
-            ProviderStatus.NeedsAuth => $"{snapshot.DisplayName}: iniciar sesión",
-            ProviderStatus.CredentialExpired => $"{snapshot.DisplayName}: pendiente",
-            ProviderStatus.RateLimited => $"{snapshot.DisplayName}: consulta en espera",
-            ProviderStatus.NothingMetered => $"{snapshot.DisplayName}: sin datos",
+            ProviderStatus.NeedsAuth => $"{snapshot.DisplayName}: sign in",
+            ProviderStatus.CredentialExpired => $"{snapshot.DisplayName}: pending",
+            ProviderStatus.RateLimited => $"{snapshot.DisplayName}: rate limited",
+            ProviderStatus.NothingMetered => $"{snapshot.DisplayName}: no data",
             _ => $"{snapshot.DisplayName}: error",
         };
     }

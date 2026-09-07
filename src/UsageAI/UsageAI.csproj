@@ -11,7 +11,7 @@
     <RootNamespace>UsageAI</RootNamespace>
     <Title>UsageAI</Title>
     <Product>UsageAI</Product>
-    <Description>Monitor de cuotas de Claude y Codex para la bandeja de Windows.</Description>
+    <Description>Windows system tray usage and rate-limit monitor for Claude Code and Codex.</Description>
     <Platforms>x64</Platforms>
     <SelfContained>false</SelfContained>
     <InvariantGlobalization>true</InvariantGlobalization>

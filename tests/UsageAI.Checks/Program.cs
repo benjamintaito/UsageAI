@@ -22,16 +22,16 @@ internal static class Program
     private static void CheckQuotaLabels()
     {
         Require(AntigravityBridge.LabelForBucket("gemini-5h", "Gemini Models") ==
-            "Gemini Models · límite de 5h", "Antigravity 5h bucket must be explicit");
+            "Gemini Models · 5h limit", "Antigravity 5h bucket must be explicit");
         Require(AntigravityBridge.LabelForBucket("gemini-weekly", "Gemini Models") ==
-            "Gemini Models · límite semanal", "Antigravity weekly bucket must be explicit");
-        Require(AntigravityBridge.LabelForBucket("unknown", "Otro") == "Otro",
+            "Gemini Models · weekly limit", "Antigravity weekly bucket must be explicit");
+        Require(AntigravityBridge.LabelForBucket("unknown", "Other") == "Other",
             "Unknown periods must not be invented");
         var ordered = AntigravityBridge.OrderWindows(new[]
         {
-            new LimitWindow("gemini-weekly", "Gemini semanal", 0, null),
+            new LimitWindow("gemini-weekly", "Gemini weekly", 0, null),
             new LimitWindow("gemini-5h", "Gemini 5h", 0, null),
-            new LimitWindow("3p-weekly", "3p semanal", 0, null),
+            new LimitWindow("3p-weekly", "3p weekly", 0, null),
             new LimitWindow("3p-5h", "3p 5h", 0, null),
         });
         Require(ordered.Select(w => w.Id).SequenceEqual(new[]
@@ -70,16 +70,16 @@ internal static class Program
     private static ProviderSnapshot Reading(string name, double value) => new(name, name, ProviderStatus.Ok,
         new[]
         {
-            new LimitWindow("session", "Sesión actual", value, DateTimeOffset.Now.AddMinutes(42)),
-            new LimitWindow("weekly", "Límite semanal", Math.Min(1, value + .13), DateTimeOffset.Now.AddDays(4)),
+            new LimitWindow("session", "Current session", value, DateTimeOffset.Now.AddMinutes(42)),
+            new LimitWindow("weekly", "Weekly limit", Math.Min(1, value + .13), DateTimeOffset.Now.AddDays(4)),
         });
 
     private static ProviderSnapshot[] Samples() => new[]
     {
-        Reading("Prueba 0%", 0), Reading("Prueba 12%", .12), Reading("Prueba 75%", .75),
-        Reading("Prueba 95%", .95), Reading("Prueba 100%", 1),
-        ProviderSnapshot.Expired("expired", "Prueba de mensaje largo",
-            "El token expiró; se refrescará solo la próxima vez que uses Claude Code. Este mensaje debe verse completo sin pisar la fila siguiente."),
+        Reading("Test 0%", 0), Reading("Test 12%", .12), Reading("Test 75%", .75),
+        Reading("Test 95%", .95), Reading("Test 100%", 1),
+        ProviderSnapshot.Expired("expired", "Long message test",
+            "The token expired; it will refresh only the next time you use Claude Code. This message must render in full without overlapping the next row."),
     };
 
     private static void Require(bool ok, string message)
@@ -122,23 +122,23 @@ internal static class Program
         Require(form.Height < expandedHeight, "Refresh must shrink panel again");
         var singleRow = form.Controls.OfType<FlowLayoutPanel>().Single().Controls[0];
         Require(singleRow.Controls.OfType<UsageBar>().Count() == 2, "Every reported usage window must have a bar");
-        Require(singleRow.Controls.OfType<Label>().Any(l => l.Text.Contains("Límite semanal")), "Weekly window must be visible");
-        form.Render(new[] { new ProviderSnapshot("count", "Conteo", ProviderStatus.Ok,
-            new[] { new LimitWindow("requests", "Solicitudes", null, null, 7) }) });
+        Require(singleRow.Controls.OfType<Label>().Any(l => l.Text.Contains("Weekly limit")), "Weekly window must be visible");
+        form.Render(new[] { new ProviderSnapshot("count", "Count", ProviderStatus.Ok,
+            new[] { new LimitWindow("requests", "Requests", null, null, 7) }) });
         singleRow = form.Controls.OfType<FlowLayoutPanel>().Single().Controls[0];
         Require(singleRow.Controls.OfType<UsageBar>().Count() == 0 &&
-            singleRow.Controls.OfType<Label>().Any(l => l.Text.Contains("7 hoy")), "Count-only windows must remain honest and visible");
+            singleRow.Controls.OfType<Label>().Any(l => l.Text.Contains("7 today")), "Count-only windows must remain honest and visible");
 
         form.Render(new[]
         {
             Reading("Antigravity", .1) with { Id = "gemini" },
-            Reading("Claude Code (organización)", .1) with { Id = "claude" },
+            Reading("Claude Code (organization)", .1) with { Id = "claude" },
             Reading("Codex", .1) with { Id = "codex" },
             Reading("Claude Code (personal)", .1) with { Id = "claude-profile" },
         });
         var providerNames = form.Controls.OfType<FlowLayoutPanel>().Single().Controls.Cast<Control>()
             .Select(row => row.Controls.OfType<Label>().First().Text).ToArray();
-        Require(providerNames.SequenceEqual(new[] { "Codex", "Claude Code (personal)", "Claude Code (organización)", "Antigravity" }),
+        Require(providerNames.SequenceEqual(new[] { "Codex", "Claude Code (personal)", "Claude Code (organization)", "Antigravity" }),
             "Providers must follow the requested fixed order");
         foreach (var value in new[] { 0d, .12, .75, .95, 1d })
         {
@@ -152,12 +152,12 @@ internal static class Program
 
     private static void ShowPreview()
     {
-        using var host = new Form { Text = "UsageAI — revisión visual", Size = new Size(460, 220), StartPosition = FormStartPosition.CenterScreen };
+        using var host = new Form { Text = "UsageAI — visual review", Size = new Size(460, 220), StartPosition = FormStartPosition.CenterScreen };
         using var flyout = new FlyoutForm();
         using var store = new UsageStore(TimeSpan.FromSeconds(60));
-        var samples = new Button { Text = "Abrir barras de prueba (datos simulados)", Dock = DockStyle.Top, Height = 48 };
-        var live = new Button { Text = "Abrir panel con lecturas reales", Dock = DockStyle.Top, Height = 48 };
-        var status = new Label { Text = "Pruebas de distribución: OK", Dock = DockStyle.Fill, Padding = new Padding(12) };
+        var samples = new Button { Text = "Open sample bars (simulated data)", Dock = DockStyle.Top, Height = 48 };
+        var live = new Button { Text = "Open panel with live readings", Dock = DockStyle.Top, Height = 48 };
+        var status = new Label { Text = "Layout checks: OK", Dock = DockStyle.Fill, Padding = new Padding(12) };
         void Open(IReadOnlyList<ProviderSnapshot> readings)
         {
             var work = Screen.FromControl(host).WorkingArea;
@@ -167,10 +167,10 @@ internal static class Program
         live.Click += async (_, _) =>
         {
             live.Enabled = false;
-            status.Text = "Consultando providers…";
+            status.Text = "Querying providers…";
             await store.RefreshAsync();
             live.Enabled = true;
-            status.Text = "Lecturas reales recibidas";
+            status.Text = "Live readings received";
             Open(store.Latest);
         };
         host.Controls.Add(status);

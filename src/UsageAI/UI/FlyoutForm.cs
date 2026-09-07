@@ -76,7 +76,7 @@ public sealed class FlyoutForm : Form
             foreach (var old in _rows.Controls.Cast<Control>().ToArray()) old.Dispose();
 
             if (snapshots.Count == 0)
-                _rows.Controls.Add(MakeLabel("Esperando la primera lectura…", _bodyFont, Color.Gainsboro, rowWidth));
+                _rows.Controls.Add(MakeLabel("Waiting for the first reading…", _bodyFont, Color.Gainsboro, rowWidth));
             foreach (var snapshot in snapshots
                          .OrderBy(ProviderRank)
                          .ThenBy(s => s.DisplayName, StringComparer.OrdinalIgnoreCase))
@@ -129,7 +129,7 @@ public sealed class FlyoutForm : Form
                     var bar = new UsageBar(fraction)
                     {
                         Location = new Point(0, y + Scale(6)), Size = new Size(width, Scale(7)),
-                        AccessibleName = $"{snapshot.DisplayName}, {window.Label}: {Math.Clamp(fraction, 0, 1):P0} usado",
+                        AccessibleName = $"{snapshot.DisplayName}, {window.Label}: {Math.Clamp(fraction, 0, 1):P0} used",
                     };
                     panel.Controls.Add(bar);
                     y = bar.Bottom;
@@ -139,7 +139,7 @@ public sealed class FlyoutForm : Form
 
             if (snapshot.Windows.Count == 0)
             {
-                var empty = MakeLabel("Sin ventanas de uso reportadas", _bodyFont, Color.Gainsboro, width);
+                var empty = MakeLabel("No usage windows reported", _bodyFont, Color.Gainsboro, width);
                 empty.Top = y;
                 panel.Controls.Add(empty);
                 y = empty.Bottom + Scale(8);
@@ -160,9 +160,9 @@ public sealed class FlyoutForm : Form
     private static string WindowLine(LimitWindow window)
     {
         var value = window.UsedFraction is { } fraction && double.IsFinite(fraction)
-            ? $"{Math.Clamp(fraction, 0, 1) * 100:0}% usado"
-            : window.UsedCount is { } count ? $"{count} hoy" : "Sin porcentaje disponible";
-        var reset = window.ResetsAt is { } at ? $" · reinicia {FormatRelative(at)}" : "";
+            ? $"{Math.Clamp(fraction, 0, 1) * 100:0}% used"
+            : window.UsedCount is { } count ? $"{count} today" : "No percentage available";
+        var reset = window.ResetsAt is { } at ? $" · resets {FormatRelative(at)}" : "";
         return $"{window.Label}: {value}{reset}";
     }
 
@@ -187,31 +187,31 @@ public sealed class FlyoutForm : Form
         {
             var wait = next - DateTimeOffset.UtcNow;
             var minutes = Math.Max(1, Math.Ceiling(wait.TotalMinutes));
-            return ($"Consulta de uso temporalmente limitada (429).\nNo indica que hayas agotado tu cuota.\nPróximo intento en {minutes:0} min.",
+            return ($"Usage check temporarily rate-limited (429).\nThis does not mean your quota is exhausted.\nNext attempt in {minutes:0} min.",
                 Color.FromArgb(230, 200, 120));
         }
         if (snapshot.Status == ProviderStatus.Ok)
         {
             var headline = Headline(snapshot);
-            if (headline is null) return ("Sin ventanas de uso reportadas", Color.Gainsboro);
-            var reset = headline.ResetsAt is { } at ? $" · reinicia {FormatRelative(at)}" : "";
+            if (headline is null) return ("No usage windows reported", Color.Gainsboro);
+            var reset = headline.ResetsAt is { } at ? $" · resets {FormatRelative(at)}" : "";
             var value = headline.UsedFraction is { } fraction && double.IsFinite(fraction)
-                ? $"{Math.Clamp(fraction, 0, 1) * 100:0}% usado"
-                : headline.UsedCount is { } count ? $"{count} hoy" : "Sin porcentaje disponible";
+                ? $"{Math.Clamp(fraction, 0, 1) * 100:0}% used"
+                : headline.UsedCount is { } count ? $"{count} today" : "No percentage available";
             return ($"{headline.Label}: {value}{reset}", Color.Gainsboro);
         }
-        return (snapshot.Message ?? "Sin datos", snapshot.Status == ProviderStatus.Error
+        return (snapshot.Message ?? "No data", snapshot.Status == ProviderStatus.Error
             ? Color.FromArgb(229, 120, 120) : Color.FromArgb(230, 200, 120));
     }
 
     private static string FormatRelative(DateTimeOffset at)
     {
         var delta = at - DateTimeOffset.Now;
-        if (delta <= TimeSpan.Zero) return "pronto";
-        if (delta.TotalMinutes < 1) return "en menos de 1m";
-        if (delta.TotalHours < 1) return $"en {(int)delta.TotalMinutes}m";
-        if (delta.TotalDays < 1) return $"en {(int)delta.TotalHours}h";
-        return $"en {(int)delta.TotalDays}d";
+        if (delta <= TimeSpan.Zero) return "soon";
+        if (delta.TotalMinutes < 1) return "in less than 1m";
+        if (delta.TotalHours < 1) return $"in {(int)delta.TotalMinutes}m";
+        if (delta.TotalDays < 1) return $"in {(int)delta.TotalHours}h";
+        return $"in {(int)delta.TotalDays}d";
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
