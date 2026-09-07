@@ -100,9 +100,8 @@ sigue usando el perfil principal de `%USERPROFILE%\.claude`.
 
 Cuando Claude Code crea `.claude-personal\.credentials.json`, UsageAI lo descubre en la siguiente
 actualización (sin reiniciarse) y lo muestra como **Claude Code (personal)**. También podés forzarlo
-con **Actualizar ahora** desde el menú del ícono. El archivo
-[`Abrir Claude Code Personal.cmd`](Abrir%20Claude%20Code%20Personal.cmd) automatiza esas dos líneas.
-Guía completa en [docs/claude-profiles.md](docs/claude-profiles.md).
+con **Actualizar ahora** desde el menú del ícono. Guía completa en
+[docs/claude-profiles.md](docs/claude-profiles.md).
 
 ## Comprobaciones (para desarrollo)
 

@@ -20,9 +20,6 @@ No hace falta definir la variable de forma permanente. Al limitarla a esa ventan
 normal continúa usando `%USERPROFILE%\.claude`, mientras la terminal configurada usa el perfil
 personal. Para volver a abrir el perfil personal, repetí las dos líneas anteriores.
 
-El archivo `Abrir Claude Code Personal.cmd` incluido en la raíz del proyecto realiza esos mismos
-pasos y evita tener que escribirlos cada vez.
-
 ## Aparición en UsageAI
 
 Después de que exista `%USERPROFILE%\.claude-personal\.credentials.json`, UsageAI agrega
