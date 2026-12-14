@@ -99,8 +99,8 @@ public sealed class AntigravityProvider : IUsageProvider, IDisposable
             }
             if ((int)response.StatusCode == 429)
             {
-                var retryAfter = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1);
-                return ProviderSnapshot.Limited(Id, DisplayName, retryAfter);
+                return ProviderSnapshot.Limited(Id, DisplayName,
+                    ProviderHttp.RetryAfter(response, DateTimeOffset.UtcNow) ?? TimeSpan.FromMinutes(1));
             }
             if (!response.IsSuccessStatusCode)
             {

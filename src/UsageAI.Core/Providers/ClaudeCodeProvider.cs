@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
@@ -8,14 +9,14 @@ namespace UsageAI.Providers;
 
 /// <summary>
 /// Reads the OAuth token Claude Code keeps for itself and asks the same
-/// `/api/oauth/usage` endpoint Claude Code's own `/usage` command uses.
+/// <c>/api/oauth/usage</c> endpoint Claude Code's own <c>/usage</c> command uses.
 ///
-/// On macOS this token lives in the login Keychain. On Windows and Linux,
-/// Claude Code has no OS keychain to use, so it writes the same JSON payload
-/// to a plain file instead: `%USERPROFILE%\.claude\.credentials.json` (or
-/// wherever <c>CLAUDE_CONFIG_DIR</c> points). This provider only ever reads
-/// that file — it never refreshes or rewrites the token; that stays Claude
-/// Code's job, exactly as in the original macOS app.
+/// On Windows and Linux, Claude Code stores that token in a plain file:
+/// <c>%USERPROFILE%\.claude\.credentials.json</c> (or wherever
+/// <c>CLAUDE_CONFIG_DIR</c> points). This provider only ever reads that file.
+/// It never refreshes or rewrites the token; that stays Claude Code's job.
+/// The endpoint is not a documented public API, so every unexpected answer
+/// becomes a visible status instead of a guess.
 /// </summary>
 public sealed class ClaudeCodeProvider : IUsageProvider
 {
@@ -26,15 +27,14 @@ public sealed class ClaudeCodeProvider : IUsageProvider
     private static readonly Uri Endpoint = new("https://api.anthropic.com/api/oauth/usage");
 
     private readonly HttpClient _http;
+    private readonly TimeProvider _clock;
     private readonly string _credentialsPath;
 
-    public ClaudeCodeProvider(HttpClient http) : this(http,
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"),
-        "claude", "Claude Code (organization)") { }
-
-    public ClaudeCodeProvider(HttpClient http, string configDirectory, string id, string displayName)
+    public ClaudeCodeProvider(HttpClient http, string configDirectory, string id, string displayName,
+        TimeProvider? clock = null)
     {
         _http = http;
+        _clock = clock ?? TimeProvider.System;
         ConfigDirectory = Path.GetFullPath(configDirectory);
         Id = id;
         DisplayName = displayName;
@@ -90,40 +90,56 @@ public sealed class ClaudeCodeProvider : IUsageProvider
 
     public async Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken)
     {
-        Credentials credentials;
+        Credentials? credentials;
         try
         {
-            credentials = ReadCredentials();
+            credentials = ParseCredentials(ProviderHttp.ReadSmallTextFile(_credentialsPath));
         }
-        catch (FileNotFoundException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             return ProviderSnapshot.NeedsAuth(Id, DisplayName,
                 "No Claude Code session found. Run `claude` to sign in.");
         }
-        catch (Exception ex)
+        catch (JsonException)
+        {
+            // Claude Code may be rewriting the file right now; the next poll reads it again.
+            return ProviderSnapshot.Failed(Id, DisplayName, ".credentials.json is not valid JSON right now.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return ProviderSnapshot.Failed(Id, DisplayName, $"Could not read .credentials.json: {ex.Message}");
         }
 
-        if (credentials.IsExpired)
+        if (credentials is not { } session)
         {
-            // Not signed out — Claude Code rotates this token whenever it
-            // runs. The honest thing is to say "old reading", not demand a
-            // sign-in that may not be needed.
+            return ProviderSnapshot.NeedsAuth(Id, DisplayName,
+                "No Claude subscription sign-in in .credentials.json. Run `claude` and use /login.");
+        }
+
+        var now = _clock.GetUtcNow();
+        if (session.IsExpiredAt(now))
+        {
+            // Not signed out: Claude Code rotates this token whenever it
+            // runs. Say "old reading" instead of demanding a sign-in that
+            // may not be needed.
             return ProviderSnapshot.Expired(Id, DisplayName,
                 "The token expired; it will refresh only the next time you use Claude Code.");
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Get, Endpoint);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AccessToken);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
         request.Headers.Add("anthropic-beta", "oauth-2025-04-20");
 
         HttpResponseMessage response;
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(TimeSpan.FromSeconds(15));
+            cts.CancelAfter(ProviderHttp.RequestTimeout);
             response = await _http.SendAsync(request, cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return ProviderSnapshot.Failed(Id, DisplayName, "The usage request timed out.");
         }
         catch (Exception ex)
         {
@@ -137,36 +153,27 @@ public sealed class ClaudeCodeProvider : IUsageProvider
                 return ProviderSnapshot.NeedsAuth(Id, DisplayName,
                     "Claude Code rejected the token. Sign in again with `claude`.");
             }
-            if ((int)response.StatusCode == 429)
+            if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
             {
-                var retryAfter = response.Headers.RetryAfter?.Delta
-                    ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow)
-                    ?? TimeSpan.Zero;
-                return ProviderSnapshot.Limited(Id, DisplayName, retryAfter);
+                return ProviderSnapshot.Limited(Id, DisplayName,
+                    ProviderHttp.RetryAfter(response, _clock.GetUtcNow()) ?? TimeSpan.Zero);
             }
             if (!response.IsSuccessStatusCode)
             {
                 return ProviderSnapshot.Failed(Id, DisplayName, $"The API responded {(int)response.StatusCode}");
             }
 
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            UsageResponse? payload;
+            IReadOnlyList<LimitWindow> windows;
             try
             {
-                payload = await JsonSerializer.DeserializeAsync<UsageResponse>(stream, JsonOptions, cancellationToken)
-                    .ConfigureAwait(false);
+                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                windows = ParseUsage(body);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is JsonException or InvalidDataException)
             {
-                return ProviderSnapshot.Failed(Id, DisplayName, $"Unexpected response: {ex.Message}");
+                return ProviderSnapshot.Failed(Id, DisplayName, "Unexpected response from the usage endpoint.");
             }
 
-            if (payload is null)
-            {
-                return ProviderSnapshot.Failed(Id, DisplayName, "Empty response");
-            }
-
-            var windows = BuildWindows(payload);
             if (windows.Count == 0)
             {
                 return new ProviderSnapshot(Id, DisplayName, ProviderStatus.NothingMetered, windows,
@@ -177,22 +184,33 @@ public sealed class ClaudeCodeProvider : IUsageProvider
         }
     }
 
-    private Credentials ReadCredentials()
+    /// <summary>
+    /// The session stored in a <c>.credentials.json</c> payload, or <c>null</c>
+    /// when the file holds no subscription sign-in (for example an API-key
+    /// setup). Throws <see cref="JsonException"/> for malformed JSON.
+    /// </summary>
+    internal static Credentials? ParseCredentials(string json)
     {
-        if (!File.Exists(_credentialsPath))
-        {
-            throw new FileNotFoundException(_credentialsPath);
-        }
+        var oauth = JsonSerializer.Deserialize<CredentialsFile>(json, JsonOptions)?.ClaudeAiOauth;
+        if (string.IsNullOrWhiteSpace(oauth?.AccessToken)) return null;
 
-        var json = File.ReadAllText(_credentialsPath);
-        var doc = JsonSerializer.Deserialize<CredentialsFile>(json, JsonOptions)
-                  ?? throw new InvalidDataException("Empty JSON");
-        var oauth = doc.ClaudeAiOauth ?? throw new InvalidDataException("Missing claudeAiOauth");
+        // Without a usable expiry the token is simply tried; the server has the last word.
+        var expiresAt = oauth.ExpiresAt is { } milliseconds
+            ? ProviderHttp.FromUnixMilliseconds(milliseconds)
+            : null;
+        return new Credentials(oauth.AccessToken, expiresAt);
+    }
 
-        return new Credentials(
-            oauth.AccessToken ?? throw new InvalidDataException("Missing accessToken"),
-            DateTimeOffset.FromUnixTimeMilliseconds((long)oauth.ExpiresAt),
-            oauth.SubscriptionType);
+    /// <summary>
+    /// The windows in a usage response body. Throws <see cref="JsonException"/>
+    /// for malformed JSON and <see cref="InvalidDataException"/> for a body
+    /// that is not a JSON object.
+    /// </summary>
+    internal static IReadOnlyList<LimitWindow> ParseUsage(string json)
+    {
+        var payload = JsonSerializer.Deserialize<UsageResponse>(json, JsonOptions)
+                      ?? throw new InvalidDataException("Empty response");
+        return BuildWindows(payload);
     }
 
     private static List<LimitWindow> BuildWindows(UsageResponse payload)
@@ -220,7 +238,7 @@ public sealed class ClaudeCodeProvider : IUsageProvider
         }
 
         // The named windows can still carry a reading the array has already
-        // dropped, right when it just rolled over — see the Swift original.
+        // dropped, right when it just rolled over.
         MergeNamed(payload.FiveHour, "session", "Current session");
         MergeNamed(payload.SevenDay, "weekly_all", "Weekly limit");
         MergeNamed(payload.SevenDayOpus, "weekly_opus", "Weekly · Opus");
@@ -256,9 +274,12 @@ public sealed class ClaudeCodeProvider : IUsageProvider
         Converters = { new FlexibleDateTimeOffsetConverter() },
     };
 
-    private readonly record struct Credentials(string AccessToken, DateTimeOffset ExpiresAt, string? SubscriptionType)
+    internal readonly record struct Credentials(string AccessToken, DateTimeOffset? ExpiresAt)
     {
-        public bool IsExpired => ExpiresAt <= DateTimeOffset.Now;
+        public bool IsExpiredAt(DateTimeOffset now) => ExpiresAt is { } expiry && expiry <= now;
+
+        // Keeps the token out of any log or debugger string made from this value.
+        public override string ToString() => $"Credentials {{ ExpiresAt = {ExpiresAt:u} }}";
     }
 
     private sealed class CredentialsFile
@@ -273,10 +294,7 @@ public sealed class ClaudeCodeProvider : IUsageProvider
         public string? AccessToken { get; set; }
 
         [JsonPropertyName("expiresAt")]
-        public double ExpiresAt { get; set; }
-
-        [JsonPropertyName("subscriptionType")]
-        public string? SubscriptionType { get; set; }
+        public double? ExpiresAt { get; set; }
     }
 
     private sealed class UsageResponse
@@ -323,21 +341,28 @@ public sealed class ClaudeCodeProvider : IUsageProvider
 }
 
 /// <summary>
-/// Accepts ISO-8601 with or without fractional seconds, which
-/// <see cref="DateTimeOffset"/>'s default JSON converter is inconsistent about
-/// across payload shapes seen from Anthropic's endpoint.
+/// Reads a reset time leniently: ISO-8601 with or without fractional seconds,
+/// or a Unix timestamp in seconds. Anything else becomes <c>null</c> rather
+/// than failing the whole response, because the payload shape is not
+/// documented and has varied.
 /// </summary>
 internal sealed class FlexibleDateTimeOffsetConverter : JsonConverter<DateTimeOffset?>
 {
     public override DateTimeOffset? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
-        if (reader.TokenType == JsonTokenType.Null) return null;
-        var text = reader.GetString();
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        return DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
-            System.Globalization.DateTimeStyles.RoundtripKind, out var value)
-            ? value
-            : null;
+        switch (reader.TokenType)
+        {
+            case JsonTokenType.String:
+                return DateTimeOffset.TryParse(reader.GetString(), CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind, out var value)
+                    ? value
+                    : null;
+            case JsonTokenType.Number:
+                return reader.TryGetDouble(out var seconds) ? ProviderHttp.FromUnixSeconds(seconds) : null;
+            default:
+                reader.Skip();
+                return null;
+        }
     }
 
     public override void Write(Utf8JsonWriter writer, DateTimeOffset? value, JsonSerializerOptions options)

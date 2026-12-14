@@ -5,12 +5,11 @@ using System.Text.Json.Serialization;
 namespace UsageAI.Providers;
 
 /// <summary>
-/// Reads Codex's local session from <c>%USERPROFILE%\.codex\auth.json</c> and
-/// asks the same usage endpoint the ChatGPT desktop app / CLI uses.
-///
-/// Unlike Claude Code, Codex writes this file as plain JSON on every
-/// platform — there is no OS keychain involved even on macOS — so this
-/// provider is identical in shape to the original Swift one.
+/// Reads Codex's local session from <c>%USERPROFILE%\.codex\auth.json</c>
+/// (or <c>CODEX_HOME</c>, when set) and asks the usage endpoint the Codex
+/// client itself uses. The file is only ever read. The endpoint is not a
+/// documented public API, so every unexpected answer becomes a visible
+/// status instead of a guess.
 /// </summary>
 public sealed class CodexProvider : IUsageProvider
 {
@@ -20,35 +19,58 @@ public sealed class CodexProvider : IUsageProvider
     private static readonly Uri Endpoint = new("https://chatgpt.com/backend-api/wham/usage");
 
     private readonly HttpClient _http;
+    private readonly TimeProvider _clock;
     private readonly string _authPath;
 
-    public CodexProvider(HttpClient http)
+    public CodexProvider(HttpClient http) : this(http, DefaultAuthPath()) { }
+
+    public CodexProvider(HttpClient http, string authPath, TimeProvider? clock = null)
     {
         _http = http;
-        _authPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "auth.json");
+        _clock = clock ?? TimeProvider.System;
+        _authPath = authPath;
     }
+
+    /// <summary>Where Codex keeps <c>auth.json</c>, honouring <c>CODEX_HOME</c> like Codex does.</summary>
+    public static string DefaultAuthPath() => AuthPath(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        Environment.GetEnvironmentVariable("CODEX_HOME"));
+
+    internal static string AuthPath(string userProfile, string? codexHome) =>
+        Path.Combine(string.IsNullOrWhiteSpace(codexHome) ? Path.Combine(userProfile, ".codex") : codexHome,
+            "auth.json");
 
     public async Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken)
     {
-        Credential credential;
+        Credential? credential;
         try
         {
-            credential = ReadCredential();
+            credential = ParseCredential(ProviderHttp.ReadSmallTextFile(_authPath));
         }
-        catch (FileNotFoundException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             return ProviderSnapshot.NeedsAuth(Id, DisplayName,
                 "No Codex session found. Sign in via the Codex app or CLI.");
         }
-        catch (Exception ex)
+        catch (JsonException)
+        {
+            // Codex may be rewriting the file right now; the next poll reads it again.
+            return ProviderSnapshot.Failed(Id, DisplayName, "auth.json is not valid JSON right now.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return ProviderSnapshot.Failed(Id, DisplayName, $"Could not read auth.json: {ex.Message}");
         }
 
+        if (credential is not { } session)
+        {
+            return ProviderSnapshot.NeedsAuth(Id, DisplayName,
+                "No ChatGPT sign-in in auth.json. Usage limits are not available for API-key logins.");
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Get, Endpoint);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential.AccessToken);
-        request.Headers.Add("ChatGPT-Account-Id", credential.AccountId);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+        request.Headers.Add("ChatGPT-Account-Id", session.AccountId);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
 
@@ -56,8 +78,12 @@ public sealed class CodexProvider : IUsageProvider
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(TimeSpan.FromSeconds(15));
+            cts.CancelAfter(ProviderHttp.RequestTimeout);
             response = await _http.SendAsync(request, cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return ProviderSnapshot.Failed(Id, DisplayName, "The usage request timed out.");
         }
         catch (Exception ex)
         {
@@ -68,31 +94,30 @@ public sealed class CodexProvider : IUsageProvider
         {
             if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
             {
-                return ProviderSnapshot.NeedsAuth(Id, DisplayName, "Codex rejected the session. Sign in again.");
+                return ProviderSnapshot.NeedsAuth(Id, DisplayName,
+                    "Codex rejected the session token. It refreshes the next time you use Codex; sign in again if this persists.");
             }
-            if ((int)response.StatusCode == 429)
+            if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
             {
-                var retryAfter = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1);
-                return ProviderSnapshot.Limited(Id, DisplayName, retryAfter);
+                return ProviderSnapshot.Limited(Id, DisplayName,
+                    ProviderHttp.RetryAfter(response, _clock.GetUtcNow()) ?? TimeSpan.Zero);
             }
             if (!response.IsSuccessStatusCode)
             {
                 return ProviderSnapshot.Failed(Id, DisplayName, $"The API responded {(int)response.StatusCode}");
             }
 
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            UsageResponse? payload;
+            IReadOnlyList<LimitWindow> windows;
             try
             {
-                payload = await JsonSerializer.DeserializeAsync<UsageResponse>(stream, JsonOptions, cancellationToken)
-                    .ConfigureAwait(false);
+                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                windows = ParseUsage(body, _clock.GetUtcNow());
             }
-            catch (Exception ex)
+            catch (JsonException)
             {
-                return ProviderSnapshot.Failed(Id, DisplayName, $"Unexpected response: {ex.Message}");
+                return ProviderSnapshot.Failed(Id, DisplayName, "Unexpected response from the usage endpoint.");
             }
 
-            var windows = BuildWindows(payload);
             if (windows.Count == 0)
             {
                 return new ProviderSnapshot(Id, DisplayName, ProviderStatus.NothingMetered, windows,
@@ -103,27 +128,31 @@ public sealed class CodexProvider : IUsageProvider
         }
     }
 
-    private Credential ReadCredential()
+    /// <summary>
+    /// The ChatGPT session stored in an <c>auth.json</c> payload, or <c>null</c>
+    /// when there is none (for example an API-key login). Throws
+    /// <see cref="JsonException"/> for malformed JSON.
+    /// </summary>
+    internal static Credential? ParseCredential(string json)
     {
-        if (!File.Exists(_authPath))
+        var tokens = JsonSerializer.Deserialize<AuthFile>(json, JsonOptions)?.Tokens;
+        if (string.IsNullOrWhiteSpace(tokens?.AccessToken) || string.IsNullOrWhiteSpace(tokens.AccountId))
         {
-            throw new FileNotFoundException(_authPath);
-        }
-
-        var json = File.ReadAllText(_authPath);
-        var auth = JsonSerializer.Deserialize<AuthFile>(json, JsonOptions)
-                   ?? throw new InvalidDataException("Empty JSON");
-        var tokens = auth.Tokens ?? throw new InvalidDataException("Missing tokens");
-
-        if (string.IsNullOrWhiteSpace(tokens.AccessToken) || string.IsNullOrWhiteSpace(tokens.AccountId))
-        {
-            throw new InvalidDataException("access_token or account_id empty");
+            return null;
         }
 
         return new Credential(tokens.AccessToken, tokens.AccountId);
     }
 
-    private static List<LimitWindow> BuildWindows(UsageResponse? payload)
+    /// <summary>
+    /// The windows in a usage response body. <paramref name="now"/> anchors a
+    /// window that only says how many seconds remain until it resets.
+    /// Throws <see cref="JsonException"/> for malformed JSON.
+    /// </summary>
+    internal static IReadOnlyList<LimitWindow> ParseUsage(string json, DateTimeOffset now) =>
+        BuildWindows(JsonSerializer.Deserialize<UsageResponse>(json, JsonOptions), now);
+
+    private static List<LimitWindow> BuildWindows(UsageResponse? payload, DateTimeOffset now)
     {
         var windows = new List<LimitWindow>();
         if (payload?.RateLimit is null) return windows;
@@ -131,11 +160,16 @@ public sealed class CodexProvider : IUsageProvider
         void Add(string id, UsageResponse.Window? window)
         {
             if (window?.UsedPercent is null) return;
-            var resetsAt = window.ResetAt.HasValue
-                ? DateTimeOffset.FromUnixTimeSeconds((long)window.ResetAt.Value)
-                : window.ResetAfterSeconds.HasValue
-                    ? DateTimeOffset.Now.AddSeconds(window.ResetAfterSeconds.Value)
-                    : (DateTimeOffset?)null;
+            DateTimeOffset? resetsAt = null;
+            if (window.ResetAt is { } resetAt)
+            {
+                resetsAt = ProviderHttp.FromUnixSeconds(resetAt);
+            }
+            else if (window.ResetAfterSeconds is { } seconds && double.IsFinite(seconds) &&
+                     Math.Abs(seconds) < MaxResetAfterSeconds)
+            {
+                resetsAt = now.AddSeconds(seconds);
+            }
 
             windows.Add(new LimitWindow(
                 id,
@@ -149,7 +183,10 @@ public sealed class CodexProvider : IUsageProvider
         return windows;
     }
 
-    private static string LabelFor(double windowSeconds, string fallback)
+    // A reset further away than this is not a rate-limit window; ignore it.
+    private const double MaxResetAfterSeconds = 366 * 24 * 3600.0;
+
+    internal static string LabelFor(double windowSeconds, string fallback)
     {
         if (windowSeconds <= 0) return fallback == "primary" ? "Current session" : "Long window";
         var minutes = windowSeconds / 60.0;
@@ -166,7 +203,11 @@ public sealed class CodexProvider : IUsageProvider
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
-    private readonly record struct Credential(string AccessToken, string AccountId);
+    internal readonly record struct Credential(string AccessToken, string AccountId)
+    {
+        // Keeps the token out of any log or debugger string made from this value.
+        public override string ToString() => "Credential { }";
+    }
 
     private sealed class AuthFile
     {

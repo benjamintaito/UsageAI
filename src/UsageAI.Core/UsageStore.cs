@@ -27,8 +27,7 @@ public sealed class UsageStore : IDisposable
     {
         PollInterval = pollInterval;
 
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("UsageAI/1.0");
+        _http = ProviderHttp.CreateClient();
 
         _providers = new List<IUsageProvider>
         {
