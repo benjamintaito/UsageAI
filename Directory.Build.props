@@ -1,0 +1,26 @@
+<Project>
+
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- All text the app shows is formatted the same way on every machine. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Lets the Windows projects compile (not run) on Linux and macOS. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <!-- A newly published advisory must not break a warnings-as-errors build. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <Authors>Benjamín Taito</Authors>
+    <Product>UsageAI</Product>
+    <Copyright>Copyright (c) 2026 Benjamín Taito</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/benjamintaito/UsageAI</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+  </PropertyGroup>
+
+</Project>
