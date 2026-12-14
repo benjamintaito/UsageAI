@@ -1,8 +1,17 @@
-namespace UsageAI.UI;
+using System.Drawing;
+
+namespace UsageAI.Presentation;
 
 public static class FlyoutPlacement
 {
-    /// <summary>Prefer above the clicked icon; flip below at the top edge, then clamp to the monitor.</summary>
+    /// <summary>
+    /// Where to put a popup of <paramref name="size"/> opened from
+    /// <paramref name="anchor"/> (the click on the tray icon). It prefers to
+    /// sit above the anchor, flips below it when the taskbar is at the top,
+    /// and is then clamped into <paramref name="workArea"/>, which also
+    /// covers taskbars docked left or right and monitors with negative
+    /// coordinates.
+    /// </summary>
     public static Point Calculate(Point anchor, Size size, Rectangle workArea, int gap)
     {
         var left = workArea.Left + gap;

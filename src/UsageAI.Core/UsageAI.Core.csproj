@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>UsageAI</RootNamespace>
+    <Description>Platform-neutral part of UsageAI: providers, polling, backoff and text formatting.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="UsageAI" />
+    <InternalsVisibleTo Include="UsageAI.Core.Tests" />
+  </ItemGroup>
+
+</Project>

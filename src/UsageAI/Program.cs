@@ -1,3 +1,4 @@
+using UsageAI.Providers;
 using UsageAI.UI;
 
 namespace UsageAI;
@@ -21,7 +22,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 {
     private readonly NotifyIcon _trayIcon;
     private readonly FlyoutForm _flyout = new();
-    private readonly UsageStore _store = new(TimeSpan.FromSeconds(60));
+    private readonly UsageStore _store = new(TimeSpan.FromSeconds(60), ExperimentalProviders.Create);
     private readonly ToolStripMenuItem _startupMenuItem;
     private readonly SynchronizationContext _uiContext;
     private bool _disposed;

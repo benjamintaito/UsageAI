@@ -1,4 +1,3 @@
-using System.Net.Http;
 using UsageAI.Providers;
 
 namespace UsageAI;
@@ -9,48 +8,39 @@ namespace UsageAI;
 /// </summary>
 public sealed class UsageStore : IDisposable
 {
-    // The provider stays implemented so it can be re-enabled later; it is
-    // not registered or shown in the panel while this flag is false.
-    private static readonly bool EnableAntigravity = false;
-
     public event EventHandler? SnapshotsUpdated;
 
     private readonly List<IUsageProvider> _providers;
     private readonly Dictionary<string, ProviderSnapshot> _latest = new();
-    private readonly System.Threading.Timer _timer;
+    private readonly Timer _timer;
     private readonly HttpClient _http;
-    private readonly HttpClient _localhostHttp;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
 
     public TimeSpan PollInterval { get; }
 
-    public UsageStore(TimeSpan pollInterval)
+    /// <param name="pollInterval">Time between polls once <see cref="Start"/> is called.</param>
+    /// <param name="additionalProviders">
+    /// Extra providers to poll, built with the store's own HTTP client.
+    /// </param>
+    public UsageStore(TimeSpan pollInterval,
+        Func<HttpClient, IEnumerable<IUsageProvider>>? additionalProviders = null)
     {
         PollInterval = pollInterval;
 
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("UsageAI/1.0");
 
-        // Antigravity's local language server serves HTTPS on 127.0.0.1 with a
-        // self-signed certificate — trusting it is safe only because the
-        // request never leaves the loopback interface.
-        var localhostHandler = new HttpClientHandler
-        {
-            ServerCertificateCustomValidationCallback = (_, _, _, _) => true,
-        };
-        _localhostHttp = new HttpClient(localhostHandler) { Timeout = TimeSpan.FromSeconds(10) };
-
         _providers = new List<IUsageProvider>
         {
             new CodexProvider(_http),
         };
-        if (EnableAntigravity)
+        if (additionalProviders is not null)
         {
-            _providers.Add(new AntigravityProvider(_http, _localhostHttp));
+            _providers.AddRange(additionalProviders(_http));
         }
         AddClaudeProfiles();
 
-        _timer = new System.Threading.Timer(_ => _ = RefreshAsync(), null, Timeout.Infinite, Timeout.Infinite);
+        _timer = new Timer(_ => _ = RefreshAsync(), null, Timeout.Infinite, Timeout.Infinite);
     }
 
     public IReadOnlyList<ProviderSnapshot> Latest
@@ -124,7 +114,10 @@ public sealed class UsageStore : IDisposable
     {
         _timer.Dispose();
         _http.Dispose();
-        _localhostHttp.Dispose();
+        foreach (var provider in _providers.OfType<IDisposable>())
+        {
+            provider.Dispose();
+        }
         _refreshGate.Dispose();
     }
 }
