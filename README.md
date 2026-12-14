@@ -1,173 +1,212 @@
 # UsageAI
 
-UsageAI is a Windows system tray app that shows, at a glance, how much usage quota you have left
-on **Claude Code** and **Codex** — no terminal, no browser tab, no `claude /usage`. It's an
-unofficial Windows port of a similar macOS menu bar utility.
+[![CI](https://github.com/benjamintaito/UsageAI/actions/workflows/ci.yml/badge.svg)](https://github.com/benjamintaito/UsageAI/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A Windows system tray / menu bar utility for developers and AI coding agents: a rate-limit
-tracker, quota monitor and usage dashboard for **Claude Code**, **Anthropic Claude**, **Codex**,
-and **ChatGPT/OpenAI CLI** tooling — built with **.NET 8** and **WinForms** as a lightweight
-`NotifyIcon` background app.
+UsageAI is a Windows system tray app that shows how much of your **Claude Code** and **Codex**
+rate limits you have used, and when each limit resets.
 
-## What it supports
+Both tools tell you this only when you ask: `/usage` in Claude Code, `/status` in Codex. UsageAI
+keeps the same numbers one glance away in the tray, for every account you are signed in to, so you
+find out you are close to a limit before a long task stops halfway. It began as a Windows port of
+a macOS menu bar utility with the same idea.
 
-- **Claude Code (organization)** — reads the main profile in `%USERPROFILE%\.claude` and
-  auto-discovers additional authenticated profiles in `%USERPROFILE%\.claude-*` (e.g.
-  `.claude-personal`). Each profile queries, independently, the same endpoint `claude /usage` uses
-  (`GET /api/oauth/usage`). Shows the 5-hour session, the overall weekly limit, and any per-model
-  weekly limits the API includes. Polls at most every 5 minutes; on HTTP 429 it respects
-  `Retry-After` and applies a progressive backoff (5, 10, 20, then 30 minutes) if the error repeats.
-- **Codex** — reads `%USERPROFILE%\.codex\auth.json` and calls
-  `chatgpt.com/backend-api/wham/usage`. Shows its primary window (usually 5 hours) and secondary
-  window (usually weekly).
-- **Antigravity** — the implementation exists in the code but is disabled: it is neither queried
-  nor shown in the panel.
+It is a small WinForms app on .NET 10. It has no settings file, no installer and no account of its
+own: it reads the sign-ins Claude Code and Codex already keep on your machine.
 
-Not supported yet: Cursor, GLM, Grok, or OpenCode. They can be added following the same pattern as
-the existing providers in [`src/UsageAI/Providers`](src/UsageAI/Providers).
+## What it shows
 
-## Installation
+**Tray icon.** A ring that fills with the highest usage among your providers: green below 70%,
+amber from 70%, red from 90%. It also turns red when a provider needs you to sign in or returned
+an error. Hovering shows a one-line summary with a short entry per provider.
 
-### Requirements
+**Panel.** Left-click the icon. Each provider lists every limit window its API reports, with the
+percentage used, a bar, and the time left until it resets.
 
-- Windows 10/11
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+| Provider | Windows shown |
+| --- | --- |
+| Claude Code, one entry per profile | Current session (5 hours), weekly limit, and the per-model weekly limits the API includes (Opus, Sonnet, OAuth apps) |
+| Codex | Primary window (usually 5 hours) and secondary window (usually weekly), labelled by their real length |
 
-### 1. Clone the repository
+When there is no percentage to show, the panel says why instead of guessing: sign-in needed,
+token expired, usage check rate-limited, or the error the endpoint returned.
 
-```bash
+## How it gets the data
+
+UsageAI only reads. It never writes, refreshes or deletes a credential.
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| Local file read | `%USERPROFILE%\.claude\.credentials.json`, the same file in every `%USERPROFILE%\.claude-*` folder, and in `%CLAUDE_CONFIG_DIR%` if set | `%USERPROFILE%\.codex\auth.json`, or `%CODEX_HOME%\auth.json` if set |
+| Fields used | `claudeAiOauth.accessToken`, `claudeAiOauth.expiresAt` | `tokens.access_token`, `tokens.account_id` |
+| Request | `GET https://api.anthropic.com/api/oauth/usage` | `GET https://chatgpt.com/backend-api/wham/usage` |
+| How often | At most every 5 minutes per profile | Every 60 seconds |
+
+These are the endpoints the tools themselves use to show your usage.
+
+### Privacy
+
+- The only network requests are the two above. Each access token is sent to its own vendor over
+  HTTPS and nowhere else; redirects are not followed.
+- No telemetry, no analytics, no update check, no log files.
+- Tokens are read from the files above for each request and held in memory only. They are never
+  written to disk, logged or shown in the UI.
+- UsageAI writes two things, both optional or tiny:
+  - `%LOCALAPPDATA%\UsageAI\<provider>-usage-cooldown.json`, after a provider answers HTTP 429.
+    It holds a retry time and a counter so the wait survives a restart.
+  - The `UsageAI` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, only while
+    **Start with Windows** is ticked.
+
+### When things go wrong
+
+- **Expired token.** UsageAI does not refresh tokens. It shows the provider as pending until you
+  next use Claude Code or Codex, which renews the token; the reading returns on the next poll.
+- **HTTP 429.** The provider is left alone for as long as `Retry-After` says, and at least 5
+  minutes, growing to 10, 20 and 30 minutes if it keeps happening (24 hours at most). **Refresh
+  now** does not bypass the wait. A 429 on the usage check does not mean your quota is exhausted;
+  see [this report](https://github.com/anthropics/claude-code/issues/30930).
+- **Other errors** (no network, HTTP 5xx, a response in an unexpected shape, a credentials file
+  caught mid-write) show as an error for that provider and are retried on the next poll. The other
+  providers keep their readings.
+
+## Requirements
+
+- Windows 10 or 11, x64 or ARM64.
+- Claude Code and/or Codex signed in with a subscription account on the same Windows user.
+  API-key logins have no usage windows to show.
+- To build from source: the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
+  Release builds are self-contained and need no .NET install.
+
+## Install
+
+### Download
+
+Pushing a version tag makes GitHub Actions build a self-contained `UsageAI-<version>-win-x64.exe`
+and `UsageAI-<version>-win-arm64.exe` and attach them to the
+[Releases](https://github.com/benjamintaito/UsageAI/releases) page with their SHA-256 sums. If a
+release is listed there, download the file for your machine, put it anywhere (for example
+`%LOCALAPPDATA%\UsageAI\`) and run it. The executable is not code-signed, so Windows SmartScreen
+will ask for confirmation the first time.
+
+### Build from source
+
+```powershell
 git clone https://github.com/benjamintaito/UsageAI.git
 cd UsageAI
+dotnet run --project src/UsageAI
 ```
 
-### 2. Build and run directly
+To produce the same single-file executable the release workflow builds:
 
-To try it out without producing a standalone build:
-
-```bash
-dotnet build
-dotnet run --project src/UsageAI/UsageAI.csproj
+```powershell
+dotnet publish src/UsageAI -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist
 ```
 
-The icon appears in the system tray (it may land in the hidden-icons overflow area; drag it to the
-visible tray if you want it always in view).
-
-### 3. Publish a standalone `.exe` (recommended for daily use)
-
-To avoid relying on `dotnet run` every time, publish a single-file executable that doesn't need the
-.NET runtime installed on the target machine:
-
-```bash
-dotnet publish src/UsageAI/UsageAI.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist
-```
-
-The result lands in `dist/UsageAI.exe`. Copy it anywhere you like (for example
-`%LOCALAPPDATA%\UsageAI\UsageAI.exe`) and run it.
-
-### 4. (Optional) Start with Windows
-
-From the tray icon's menu (right-click), choose **"Start with Windows"** so UsageAI launches
-automatically at sign-in.
-
-> If an older instance is already running, exit it first via **Exit** before replacing the `.exe`
-> — Windows locks the file while the process is alive.
+The result is `dist\UsageAI.exe`. Use `-r win-arm64` on ARM devices.
 
 ## Usage
 
-A tray icon draws a ring colored by how much quota is left (green/amber/red) for whichever
-provider is closest to its limit.
+Run `UsageAI.exe`. There is no window; the icon appears in the system tray. Windows may put it in
+the hidden-icons overflow, from where you can drag it next to the clock.
 
-- **Left click** opens a panel with per-provider detail: each tool shows every window its API
-  reports, with a bar and its reset time. If a provider doesn't publish a limit, the raw count is
-  shown without inventing a percentage.
-- **Right click** gives access to "Refresh now", "Start with Windows", and "Exit".
+- **Left-click** opens the panel. It closes with Escape or a click anywhere else.
+- **Right-click** opens the menu:
+  - **Refresh now** asks every provider again, within the limits described above.
+  - **Start with Windows** launches UsageAI when you sign in.
+  - **Exit** closes it.
 
-The panel order is fixed: **Codex**, `Claude Code (personal)`, then `Claude Code (organization)`.
-Additional profiles use their folder name. Bars show **percentage used** (empty track at 0%, green
-below 70%, amber from 70%, red from 90%). The panel closes with Escape or a click outside, adapts
-to the monitor's DPI, and scrolls when there's a lot of data.
+Only one copy runs per Windows session; starting it again does nothing. To replace the
+executable, choose **Exit** first, because Windows locks the file while it runs.
 
-## Using multiple Claude accounts
+The panel lists Codex first, then additional Claude Code profiles, then the main Claude Code
+profile.
 
-To add a personal account without signing out of your current session, open a new PowerShell
-window and run:
+## Multiple Claude accounts
+
+UsageAI shows one entry per Claude Code profile. The main profile, `%USERPROFILE%\.claude`,
+appears as **Claude Code (organization)**. Any signed-in folder named `%USERPROFILE%\.claude-<name>`
+appears as **Claude Code (\<name\>)**, and so does the folder `CLAUDE_CONFIG_DIR` pointed to when
+UsageAI started.
+
+To add a second account without signing out of the first one, start Claude Code once with its own
+configuration folder:
 
 ```powershell
 $env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-personal"
 claude
 ```
 
-If Claude Code doesn't prompt you to sign in automatically, type `/login` and pick the personal
-account in the browser. The variable only affects that PowerShell window: running `claude` in
-another terminal keeps using the main profile at `%USERPROFILE%\.claude`.
-
-Once Claude Code creates `.claude-personal\.credentials.json`, UsageAI discovers it on the next
-refresh (no restart needed) and shows it as **Claude Code (personal)**. You can also force it with
-**Refresh now** from the tray menu. Full guide in
+UsageAI picks the new profile up within a minute, without a restart. The full walkthrough is in
 [docs/claude-profiles.md](docs/claude-profiles.md).
 
-## Checks (for development)
+## Limitations
 
-```powershell
-dotnet build tests/UsageAI.Checks -p:Platform=x64
-dotnet tests/UsageAI.Checks/bin/x64/Debug/net8.0-windows/UsageAI.Checks.dll --check
+- **Unofficial endpoints.** Neither usage endpoint is a documented public API, and the two
+  credential files are private formats of their tools. Any of them can change without notice. When
+  that happens UsageAI shows an error or "no usage windows reported" for that provider; it does not
+  crash and does not invent numbers, but it will need an update to work again.
+- **Not affiliated.** This is an independent project. It is not affiliated with, endorsed by or
+  supported by Anthropic or OpenAI. Use it under the terms of your own accounts.
+- **Claude Code freshness.** Readings can be a few minutes old: that endpoint is asked at most
+  every 5 minutes, because polling it more often gets rate-limited.
+- **Antigravity is not supported.** The repository contains an experimental provider for Google
+  Antigravity. It is switched off in the code, never runs, and has not been verified against
+  current Antigravity builds.
+- **Fixed profile labels.** The main Claude Code profile is always labelled "organization"; other
+  profiles take their folder name.
+- **No auto-update.** To update, replace the executable.
+- **Windows only.**
+
+## Project layout
+
+```
+src/UsageAI.Core/       Platform-neutral logic (net10.0)
+  Providers/            Claude Code and Codex providers, request pacing and 429 backoff
+  Presentation/         Text shown in the tray and panel, colour bands, panel placement
+  UsageStore.cs         Polls the providers and holds the latest reading of each
+src/UsageAI/            The tray app (net10.0-windows, WinForms)
+  Program.cs            Tray icon, menu and lifetime
+  UI/                   Panel, usage bar, tray icon drawing
+  StartupManager.cs     "Start with Windows" (per-user Run key)
+  Providers/, Interop/  Experimental Antigravity provider and the Win32 calls it needs
+tests/UsageAI.Core.Tests/   xUnit tests for the core; run on any OS
+tests/UsageAI.Tests/        xUnit tests for the WinForms parts; Windows only
+tools/UsageAI.Preview/      Opens the panel with sample or live data
+docs/                       Guides
 ```
 
-No extra test packages required. Verifies monitor and edge geometry, height changes, spacing
-between text and bars, room for the scrollbar, percentage rendering, and the absence of the panel
-handle at construction time. It also exercises Claude Code profile discovery and stable identity,
-retry backoff, the wait after a restart, and concurrent queries.
+A provider implements [`IUsageProvider`](src/UsageAI.Core/Providers/IUsageProvider.cs): given a
+cancellation token, return a `ProviderSnapshot` with a status and a list of limit windows.
+[`CodexProvider`](src/UsageAI.Core/Providers/CodexProvider.cs) is the shortest complete example.
 
-Without `--check`, it opens a review window with buttons for simulated data and live readings.
-`--check --render` saves `artifacts/flyout-layout.png` with simulated data; `--check --render-live`
-queries the real providers and saves `artifacts/flyout-live.png`. These images are renders of the
-panel control itself, not desktop screenshots.
+## Development
 
-## Architecture (for anyone extending it)
+```powershell
+dotnet build
+dotnet test tests/UsageAI.Core.Tests
+dotnet test tests/UsageAI.Tests        # Windows only
+```
 
-- [`Providers/IUsageProvider.cs`](src/UsageAI/Providers/IUsageProvider.cs) — the interface every
-  provider implements.
-- `Providers/ClaudeCodeProvider.cs`, `CodexProvider.cs`, `AntigravityProvider.cs` — one file per
-  tool; each knows where its credential lives and which endpoint to query. The first discovers one
-  instance per authenticated `.claude-*` profile. Antigravity remains implemented but disabled in
-  `UsageStore.cs`.
-- `Providers/UsageBackoffProvider.cs` — rate-limits Claude Code usage queries; persists the
-  post-429 wait in `%LOCALAPPDATA%\UsageAI\claude-usage-cooldown.json` (only a timestamp and a
-  counter, never credentials). Both the timer and "Refresh now" respect the backoff.
-- `Providers/AntigravityBridge.cs` + `Interop/ProcessCommandLines.cs` + `Interop/TcpTable.cs` —
-  find Antigravity's *language server* (which picks a random port on every launch and writes it
-  nowhere) by reading its command line via WMI and mapping its PID to the TCP ports it has open.
-- `Interop/WindowsCredentialManager.cs` — a `CredEnumerate`/`CredFree` wrapper that only reads
-  (never writes) the Windows Credential Manager.
-- `UsageStore.cs` — polls every provider every 60 seconds and holds each one's latest reading; a
-  failing provider doesn't erase the others' last good reading.
-- `UI/TrayIconRenderer.cs` / `UI/FlyoutForm.cs` — draw the icon and the panel.
+The core tests cover provider response and credential parsing, HTTP status handling (with a stub
+handler, never the real endpoints), backoff, profile discovery, the polling store, text
+formatting and panel placement. The Windows tests cover panel layout, bar rendering and tray icon
+handle cleanup.
 
-No provider ever writes or refreshes a credential: if a token expired, it's shown as "pending" and
-UsageAI waits for the owning tool (Claude Code or Codex) to renew it the next time it's used.
+The solution also compiles on Linux, which is enough to run the core tests there; the app and
+the Windows tests need Windows to run.
 
-## Known limitations
+To look at the panel without waiting for real data:
 
-- An HTTP 429 while querying Claude Code usage doesn't confirm your conversation quota is
-  exhausted: the usage-percentage lookup can be rate-limited while the CLI keeps responding. There
-  are [reports of this behavior](https://github.com/anthropics/claude-code/issues/30930). UsageAI
-  shows the next retry time; it can't guarantee when Anthropic will serve fresh data again. Other
-  providers keep refreshing every 60 seconds regardless.
-- No auto-update — you need to rebuild (or download a new release) and replace the `.exe`.
+```powershell
+dotnet run --project tools/UsageAI.Preview                          # window with sample and live buttons
+dotnet run --project tools/UsageAI.Preview -- --render panel.png    # save the panel with sample data
+```
 
-## Contributing
+CI builds with warnings as errors and runs the tests on `windows-latest` for every push and pull
+request. Formatting follows [.editorconfig](.editorconfig); run `dotnet format` before committing.
 
-Pull requests are welcome. To add a new provider, look at
-[`src/UsageAI/Providers/IUsageProvider.cs`](src/UsageAI/Providers/IUsageProvider.cs) and an
-existing provider for reference, and run the checks before opening a PR.
+Pull requests are welcome.
 
 ## License
 
 [MIT](LICENSE)
-
----
-
-**Keywords:** Claude Code usage monitor, Claude Code rate limit tracker, Anthropic Claude quota
-dashboard, Codex usage tracker, ChatGPT CLI rate limit, OpenAI Codex quota, Windows system tray app,
-WinForms NotifyIcon, .NET 8 devtool, AI coding assistant usage monitor, developer productivity
-tooling, menu bar app for Windows, agentic coding tools, LLM usage dashboard.
