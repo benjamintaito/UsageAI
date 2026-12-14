@@ -6,6 +6,8 @@
 UsageAI is a Windows system tray app that shows how much of your **Claude Code** and **Codex**
 rate limits you have used, and when each limit resets.
 
+![The UsageAI panel showing Codex and two Claude Code profiles, each with its usage bars and time to reset](docs/images/panel.png)
+
 Both tools tell you this only when you ask: `/usage` in Claude Code, `/status` in Codex. UsageAI
 keeps the same numbers one glance away in the tray, for every account you are signed in to, so you
 find out you are close to a limit before a long task stops halfway. It began as a Windows port of
@@ -19,6 +21,8 @@ own: it reads the sign-ins Claude Code and Codex already keep on your machine.
 **Tray icon.** A ring that fills with the highest usage among your providers: green below 70%,
 amber from 70%, red from 90%. It also turns red when a provider needs you to sign in or returned
 an error. Hovering shows a one-line summary with a short entry per provider.
+
+![Tray icon at 41%, 78% and 93% usage: a green, an amber and a red ring](docs/images/tray-icons.png)
 
 **Panel.** Left-click the icon. Each provider lists every limit window its API reports, with the
 percentage used, a bar, and the time left until it resets.
@@ -201,6 +205,10 @@ To look at the panel without waiting for real data:
 dotnet run --project tools/UsageAI.Preview                          # window with sample and live buttons
 dotnet run --project tools/UsageAI.Preview -- --render panel.png    # save the panel with sample data
 ```
+
+The screenshots in this README come from the **Render preview** workflow in GitHub Actions. Run it
+by hand from the Actions tab; it renders the panel and the tray icon on a Windows runner and
+uploads the PNGs as an artifact.
 
 CI builds with warnings as errors and runs the tests on `windows-latest` for every push and pull
 request. Formatting follows [.editorconfig](.editorconfig); run `dotnet format` before committing.

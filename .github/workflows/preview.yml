@@ -1,8 +1,9 @@
 name: Render preview
 
-# Run by hand (Actions > Render preview > Run workflow) to get a PNG of the
-# tray panel with the preview tool's sample data, for example to refresh the
-# screenshot in the README. The panel needs WinForms, so it renders on Windows.
+# Run by hand (Actions > Render preview > Run workflow) to get PNGs of the
+# panel and the tray icon without real accounts: the preview tool's sample
+# render, and the screenshots used in the README (docs/images). WinForms needs
+# Windows, so this runs on a Windows runner.
 on:
   workflow_dispatch:
 
