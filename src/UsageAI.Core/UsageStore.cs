@@ -8,38 +8,54 @@ namespace UsageAI;
 /// </summary>
 public sealed class UsageStore : IDisposable
 {
+    /// <summary>How long a Claude Code reading is reused before the endpoint is asked again.</summary>
+    public static readonly TimeSpan ClaudeMinimumInterval = TimeSpan.FromMinutes(5);
+
+    private static readonly TimeSpan ProviderTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>Raised, on a thread-pool thread, after a refresh stored new snapshots.</summary>
     public event EventHandler? SnapshotsUpdated;
 
     private readonly List<IUsageProvider> _providers;
-    private readonly Dictionary<string, ProviderSnapshot> _latest = new();
+    private readonly Func<IEnumerable<IUsageProvider>>? _discover;
+    private readonly Dictionary<string, ProviderSnapshot> _latest = new(StringComparer.Ordinal);
     private readonly Timer _timer;
-    private readonly HttpClient _http;
-    private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private readonly HttpClient? _http;
+    private readonly CancellationTokenSource _shutdown = new();
+    private int _refreshing;
+    private volatile bool _disposed;
 
     public TimeSpan PollInterval { get; }
 
+    /// <summary>
+    /// A store for Codex and every Claude Code profile found on this machine.
+    /// </summary>
     /// <param name="pollInterval">Time between polls once <see cref="Start"/> is called.</param>
     /// <param name="additionalProviders">
     /// Extra providers to poll, built with the store's own HTTP client.
     /// </param>
     public UsageStore(TimeSpan pollInterval,
         Func<HttpClient, IEnumerable<IUsageProvider>>? additionalProviders = null)
+        : this(pollInterval, ProviderHttp.CreateClient(), additionalProviders) { }
+
+    private UsageStore(TimeSpan pollInterval, HttpClient http,
+        Func<HttpClient, IEnumerable<IUsageProvider>>? additionalProviders)
+        : this(pollInterval,
+            DefaultProviders(http, additionalProviders),
+            () => ClaudeCodeProvider.Discover(http).Select(profile => WithBackoff(profile, ClaudeMinimumInterval)))
+    {
+        _http = http;
+    }
+
+    /// <summary>A store over a fixed set of providers, plus any that <paramref name="discover"/> finds later.</summary>
+    internal UsageStore(TimeSpan pollInterval, IEnumerable<IUsageProvider> providers,
+        Func<IEnumerable<IUsageProvider>>? discover = null)
     {
         PollInterval = pollInterval;
-
-        _http = ProviderHttp.CreateClient();
-
-        _providers = new List<IUsageProvider>
-        {
-            new CodexProvider(_http),
-        };
-        if (additionalProviders is not null)
-        {
-            _providers.AddRange(additionalProviders(_http));
-        }
-        AddClaudeProfiles();
-
-        _timer = new Timer(_ => _ = RefreshAsync(), null, Timeout.Infinite, Timeout.Infinite);
+        _providers = providers.ToList();
+        _discover = discover;
+        AddDiscoveredProviders();
+        _timer = new Timer(_ => _ = RefreshCoreAsync(), null, Timeout.Infinite, Timeout.Infinite);
     }
 
     public IReadOnlyList<ProviderSnapshot> Latest
@@ -47,17 +63,23 @@ public sealed class UsageStore : IDisposable
         get { lock (_latest) return _latest.Values.ToList(); }
     }
 
-    public void Start()
-    {
-        _timer.Change(TimeSpan.Zero, PollInterval);
-    }
+    public void Start() => _timer.Change(TimeSpan.Zero, PollInterval);
 
-    public async Task RefreshAsync()
+    /// <summary>
+    /// Asks every provider once. Safe to call from the UI thread: the work,
+    /// including the file reads that come before any network request, runs
+    /// on the thread pool. If a refresh is already running, this returns
+    /// without starting a second one.
+    /// </summary>
+    public Task RefreshAsync() => Task.Run(RefreshCoreAsync);
+
+    private async Task RefreshCoreAsync()
     {
-        if (!await _refreshGate.WaitAsync(0).ConfigureAwait(false))
+        if (_disposed) return;
+        if (Interlocked.CompareExchange(ref _refreshing, 1, 0) != 0)
         {
             // A refresh is already running (manual "refresh now" while
-            // the timer also fired) — skip rather than pile up requests.
+            // the timer also fired): skip rather than pile up requests.
             return;
         }
 
@@ -65,8 +87,11 @@ public sealed class UsageStore : IDisposable
         {
             // A profile created while UsageAI is running appears on the next
             // refresh, as soon as Claude Code writes its credentials file.
-            AddClaudeProfiles();
-            var results = await Task.WhenAll(_providers.Select(FetchOneAsync)).ConfigureAwait(false);
+            AddDiscoveredProviders();
+            IUsageProvider[] providers;
+            lock (_providers) providers = _providers.ToArray();
+            var results = await Task.WhenAll(providers.Select(FetchOneAsync)).ConfigureAwait(false);
+            if (_disposed) return;
             lock (_latest)
             {
                 foreach (var snapshot in results)
@@ -78,21 +103,21 @@ public sealed class UsageStore : IDisposable
         }
         finally
         {
-            _refreshGate.Release();
+            Volatile.Write(ref _refreshing, 0);
         }
     }
 
-    private void AddClaudeProfiles()
+    private void AddDiscoveredProviders()
     {
-        var known = _providers.Select(provider => provider.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var profile in ClaudeCodeProvider.Discover(_http))
+        if (_discover is null) return;
+        var discovered = _discover().ToList();
+        lock (_providers)
         {
-            if (!known.Add(profile.Id)) continue;
-            var fileName = profile.Id == "claude"
-                ? "claude-usage-cooldown.json"
-                : $"{profile.Id}-usage-cooldown.json";
-            _providers.Add(new UsageBackoffProvider(profile, Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UsageAI", fileName)));
+            var known = _providers.Select(provider => provider.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var provider in discovered)
+            {
+                if (known.Add(provider.Id)) _providers.Add(provider);
+            }
         }
     }
 
@@ -100,8 +125,13 @@ public sealed class UsageStore : IDisposable
     {
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+            cts.CancelAfter(ProviderTimeout);
             return await provider.FetchSnapshotAsync(cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return ProviderSnapshot.Failed(provider.Id, provider.DisplayName, "The usage check timed out.");
         }
         catch (Exception ex)
         {
@@ -109,14 +139,35 @@ public sealed class UsageStore : IDisposable
         }
     }
 
+    private static List<IUsageProvider> DefaultProviders(HttpClient http,
+        Func<HttpClient, IEnumerable<IUsageProvider>>? additionalProviders)
+    {
+        // Codex is asked on every poll, but a 429 from it is honoured the same way.
+        var providers = new List<IUsageProvider> { WithBackoff(new CodexProvider(http), TimeSpan.Zero) };
+        if (additionalProviders is not null) providers.AddRange(additionalProviders(http));
+        return providers;
+    }
+
+    private static UsageBackoffProvider WithBackoff(IUsageProvider provider, TimeSpan minimumInterval) =>
+        new(provider, minimumInterval, Path.Combine(StateDirectory, $"{provider.Id}-usage-cooldown.json"));
+
+    /// <summary>Where the post-429 waits are remembered. Nothing else is written to disk.</summary>
+    public static string StateDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UsageAI");
+
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _timer.Dispose();
-        _http.Dispose();
-        foreach (var provider in _providers.OfType<IDisposable>())
+        _shutdown.Cancel();
+        _http?.Dispose();
+        IDisposable[] owned;
+        lock (_providers) owned = _providers.OfType<IDisposable>().ToArray();
+        foreach (var provider in owned)
         {
             provider.Dispose();
         }
-        _refreshGate.Dispose();
+        _shutdown.Dispose();
     }
 }

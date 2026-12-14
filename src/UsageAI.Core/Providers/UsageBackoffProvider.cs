@@ -2,10 +2,26 @@ using System.Text.Json;
 
 namespace UsageAI.Providers;
 
-/// <summary>Limits usage-metadata requests, including manual refreshes and restarts after a 429.</summary>
+/// <summary>
+/// Paces the requests another provider makes. It enforces a minimum interval
+/// between usage queries and, after an HTTP 429, a growing wait that manual
+/// refreshes cannot bypass and that survives a restart of the app.
+/// </summary>
 public sealed class UsageBackoffProvider : IUsageProvider
 {
+    /// <summary>
+    /// Upper bound for any wait, so a bogus <c>Retry-After</c> or a state
+    /// file written while the system clock was wrong cannot park a provider
+    /// for good.
+    /// </summary>
+    public static readonly TimeSpan MaxDelay = TimeSpan.FromHours(24);
+
+    private const int MaxFailures = 6;
+    // Shorter than the app's 60-second poll, so the poll after an error always retries.
+    private static readonly TimeSpan ErrorRetryInterval = TimeSpan.FromSeconds(30);
+
     private readonly IUsageProvider _inner;
+    private readonly TimeSpan _minimumInterval;
     private readonly TimeProvider _clock;
     private readonly string? _statePath;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -13,12 +29,21 @@ public sealed class UsageBackoffProvider : IUsageProvider
     private DateTimeOffset _nextPoll;
     private int _failures;
     private ProviderSnapshot? _last;
+
     public string Id => _inner.Id;
     public string DisplayName => _inner.DisplayName;
 
-    public UsageBackoffProvider(IUsageProvider inner, string? statePath = null, TimeProvider? clock = null)
+    /// <param name="inner">The provider that actually asks for usage.</param>
+    /// <param name="minimumInterval">
+    /// How long a good reading is reused before asking again. Zero asks on every poll.
+    /// </param>
+    /// <param name="statePath">Where the post-429 wait is remembered across restarts, if anywhere.</param>
+    /// <param name="clock">Time source; the system clock unless a test replaces it.</param>
+    public UsageBackoffProvider(IUsageProvider inner, TimeSpan minimumInterval, string? statePath = null,
+        TimeProvider? clock = null)
     {
         _inner = inner;
+        _minimumInterval = minimumInterval;
         _clock = clock ?? TimeProvider.System;
         _statePath = statePath;
         if (statePath is null) return;
@@ -26,9 +51,10 @@ public sealed class UsageBackoffProvider : IUsageProvider
         {
             if (new FileInfo(statePath).Length > 4096) return;
             var state = JsonSerializer.Deserialize<Cooldown>(File.ReadAllText(statePath));
-            if (state is { Failures: > 0 and <= 6 })
+            if (state is { Failures: > 0 and <= MaxFailures })
             {
-                _retryAt = state.RetryAt;
+                var latest = _clock.GetUtcNow() + MaxDelay;
+                _retryAt = state.RetryAt < latest ? state.RetryAt : latest;
                 _failures = state.Failures;
             }
         }
@@ -47,13 +73,14 @@ public sealed class UsageBackoffProvider : IUsageProvider
             now = _clock.GetUtcNow();
             if (result.Status == ProviderStatus.RateLimited)
             {
-                _failures = Math.Min(_failures + 1, 6);
+                _failures = Math.Min(_failures + 1, MaxFailures);
                 // A zero/missing Retry-After must not produce a tight retry loop.
                 // The local fallback grows 5 -> 10 -> 20 -> 30 minutes; a longer
-                // server-specified delay always wins (it is never capped at 30).
+                // server-specified delay wins, up to MaxDelay.
                 var delay = TimeSpan.FromMinutes(Math.Min(30, 5 * Math.Pow(2, _failures - 1)));
                 if (result.RetryAfter is { } server && server > delay) delay = server;
-                _retryAt = delay >= DateTimeOffset.MaxValue - now ? DateTimeOffset.MaxValue : now + delay;
+                if (delay > MaxDelay) delay = MaxDelay;
+                _retryAt = now + delay;
                 Persist();
                 _last = Limited(now);
                 return _last;
@@ -66,12 +93,25 @@ public sealed class UsageBackoffProvider : IUsageProvider
                     _failures = 0;
                 Persist();
             }
-            _nextPoll = now.AddMinutes(5);
+            _nextPoll = now + ReuseFor(result.Status);
             _last = result;
             return result;
         }
         finally { _gate.Release(); }
     }
+
+    /// <summary>
+    /// How long a result stands before the inner provider is asked again.
+    /// An expired local token never reached the server, so it is rechecked
+    /// on every poll and shows up as soon as its tool renews it. An error is
+    /// retried on the next poll instead of being shown for the whole interval.
+    /// </summary>
+    private TimeSpan ReuseFor(ProviderStatus status) => status switch
+    {
+        ProviderStatus.CredentialExpired => TimeSpan.Zero,
+        ProviderStatus.Error => _minimumInterval < ErrorRetryInterval ? _minimumInterval : ErrorRetryInterval,
+        _ => _minimumInterval,
+    };
 
     private ProviderSnapshot Limited(DateTimeOffset now) =>
         ProviderSnapshot.Limited(Id, DisplayName, _retryAt - now) with { NextAttemptAt = _retryAt };
