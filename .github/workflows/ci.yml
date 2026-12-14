@@ -37,9 +37,7 @@ jobs:
       - name: Test
         run: dotnet test tests/UsageAI.Core.Tests/UsageAI.Core.Tests.csproj --configuration Release --no-build
 
-      # These tests create WinForms controls and GDI+ bitmaps, so they depend
-      # on the runner's desktop session. Until they have a track record on
-      # hosted runners, a failure here is reported without failing the build.
+      # These tests create WinForms controls and GDI+ bitmaps, so they need
+      # a Windows runner.
       - name: Test (WinForms)
-        continue-on-error: true
         run: dotnet test tests/UsageAI.Tests/UsageAI.Tests.csproj --configuration Release --no-build
