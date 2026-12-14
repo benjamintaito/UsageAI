@@ -14,9 +14,11 @@ namespace UsageAI.Providers;
 /// Antigravity's own language server via <see cref="AntigravityBridge"/>.
 ///
 /// Nothing here is invented: an account Google won't answer for gets a plain
-/// request count with no percentage, exactly like the original.
+/// request count with no percentage.
+///
+/// Experimental and not registered by default; see <see cref="ExperimentalProviders"/>.
 /// </summary>
-public sealed class AntigravityProvider : IUsageProvider
+public sealed class AntigravityProvider : IUsageProvider, IDisposable
 {
     public string Id => "gemini";
     public string DisplayName => "Antigravity";
@@ -32,11 +34,24 @@ public sealed class AntigravityProvider : IUsageProvider
     private AntigravityBridge.Endpoint? _cachedBridge;
     private bool _everBridged;
 
-    public AntigravityProvider(HttpClient http, HttpClient localhostHttp)
+    public AntigravityProvider(HttpClient http)
     {
         _http = http;
-        _localhostHttp = localhostHttp;
+
+        // Antigravity's local language server serves HTTPS on 127.0.0.1 with
+        // a self-signed certificate. Accepting it is limited to loopback
+        // addresses, where the request never leaves this machine; for any
+        // other host the normal certificate checks still apply.
+        var handler = new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            ServerCertificateCustomValidationCallback = (request, _, _, errors) =>
+                errors == System.Net.Security.SslPolicyErrors.None || request.RequestUri is { IsLoopback: true },
+        };
+        _localhostHttp = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
     }
+
+    public void Dispose() => _localhostHttp.Dispose();
 
     public async Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken)
     {
@@ -84,8 +99,8 @@ public sealed class AntigravityProvider : IUsageProvider
             }
             if ((int)response.StatusCode == 429)
             {
-                var retryAfter = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1);
-                return ProviderSnapshot.Limited(Id, DisplayName, retryAfter);
+                return ProviderSnapshot.Limited(Id, DisplayName,
+                    ProviderHttp.RetryAfter(response, DateTimeOffset.UtcNow) ?? TimeSpan.FromMinutes(1));
             }
             if (!response.IsSuccessStatusCode)
             {
@@ -214,8 +229,8 @@ public sealed class AntigravityProvider : IUsageProvider
 
     private static Credential? ReadCredential()
     {
-        var stored = WindowsCredentialManager.FindByTargetContaining("gemini")
-                     ?? WindowsCredentialManager.FindByTargetContaining("antigravity");
+        var stored = WindowsCredentialManager.FindNewest(target => target.Contains("gemini", StringComparison.OrdinalIgnoreCase))
+                     ?? WindowsCredentialManager.FindNewest(target => target.Contains("antigravity", StringComparison.OrdinalIgnoreCase));
         if (stored is null) return null;
 
         var text = System.Text.Encoding.UTF8.GetString(stored.Blob);

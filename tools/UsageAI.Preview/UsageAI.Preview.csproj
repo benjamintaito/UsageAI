@@ -1,13 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Development tool: opens the panel with sample or live data, or saves a render of it. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <Platforms>x64</Platforms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="../../src/UsageAI/UsageAI.csproj" />
   </ItemGroup>
+
 </Project>

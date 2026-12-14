@@ -3,40 +3,43 @@ using System.Runtime.InteropServices;
 namespace UsageAI.Interop;
 
 /// <summary>
-/// Thin wrapper over the Win32 Credential Manager API (Advapi32.dll).
+/// Read-only wrapper over the Win32 Credential Manager API (Advapi32.dll).
 ///
-/// Go's `keyring` package — what Antigravity uses to store its Google OAuth
-/// token — picks the OS-native store on every platform: the login Keychain on
-/// macOS, and the Windows Credential Manager here. This only ever reads; it
-/// never writes or deletes a credential, matching codenotch's rule of
-/// borrowing, not owning, the tools' own sign-ins.
+/// Go's <c>keyring</c> package, which Antigravity uses to store its Google
+/// OAuth token, picks the OS-native store on every platform; on Windows that
+/// is the Credential Manager. Nothing here writes or deletes a credential.
 /// </summary>
 public static class WindowsCredentialManager
 {
     private const int CredTypeGeneric = 1;
+    private const int ErrorNotFound = 1168;
 
-    public sealed record StoredCredential(string TargetName, string? UserName, byte[] Blob, DateTime LastWritten);
+    public sealed record StoredCredential(string TargetName, string? UserName, byte[] Blob, DateTime LastWritten)
+    {
+        // Keeps the secret out of any log or debugger string made from this value.
+        public override string ToString() => $"StoredCredential {{ TargetName = {TargetName} }}";
+    }
 
     /// <summary>
-    /// Every generic credential stored for the current user. There is no
-    /// substring filter in the Win32 API worth relying on (its wildcard only
-    /// matches a prefix), so callers filter the (usually short) list
-    /// themselves.
+    /// The most recently written generic credential whose target name
+    /// satisfies <paramref name="targetMatches"/>, or <c>null</c>. The Win32
+    /// filter only matches a prefix, so the (usually short) list is filtered
+    /// here; secrets of entries that do not match are never copied out of
+    /// the buffer Windows returns.
     /// </summary>
-    public static IReadOnlyList<StoredCredential> EnumerateGenericCredentials()
+    public static StoredCredential? FindNewest(Func<string, bool> targetMatches)
     {
-        var results = new List<StoredCredential>();
-
         if (!CredEnumerate(null, 0, out var count, out var pCredentials))
         {
             var error = Marshal.GetLastWin32Error();
-            // ERROR_NOT_FOUND (1168): nothing stored at all — not a failure.
-            if (error == 1168) return results;
+            // Nothing stored at all is not a failure.
+            if (error == ErrorNotFound) return null;
             throw new InvalidOperationException($"CredEnumerate failed with Win32 error {error}");
         }
 
         try
         {
+            StoredCredential? newest = null;
             for (var i = 0; i < count; i++)
             {
                 var credentialPtr = Marshal.ReadIntPtr(pCredentials, i * IntPtr.Size);
@@ -46,6 +49,11 @@ public static class WindowsCredentialManager
                 var targetName = credential.TargetName == IntPtr.Zero
                     ? string.Empty
                     : Marshal.PtrToStringUni(credential.TargetName) ?? string.Empty;
+                if (!targetMatches(targetName)) continue;
+
+                var lastWritten = FileTimeToDateTime(credential.LastWritten);
+                if (newest is not null && lastWritten <= newest.LastWritten) continue;
+
                 var userName = credential.UserName == IntPtr.Zero
                     ? null
                     : Marshal.PtrToStringUni(credential.UserName);
@@ -54,32 +62,17 @@ public static class WindowsCredentialManager
                 if (credential.CredentialBlobSize > 0 && credential.CredentialBlob != IntPtr.Zero)
                 {
                     blob = new byte[credential.CredentialBlobSize];
-                    Marshal.Copy(credential.CredentialBlob, blob, 0, credential.CredentialBlobSize);
+                    Marshal.Copy(credential.CredentialBlob, blob, 0, blob.Length);
                 }
 
-                var lastWritten = FileTimeToDateTime(credential.LastWritten);
-                results.Add(new StoredCredential(targetName, userName, blob, lastWritten));
+                newest = new StoredCredential(targetName, userName, blob, lastWritten);
             }
+            return newest;
         }
         finally
         {
             CredFree(pCredentials);
         }
-
-        return results;
-    }
-
-    /// <summary>
-    /// Finds a credential whose target name contains every one of
-    /// <paramref name="targetContains"/> (case-insensitive), newest first.
-    /// </summary>
-    public static StoredCredential? FindByTargetContaining(params string[] targetContains)
-    {
-        return EnumerateGenericCredentials()
-            .Where(c => targetContains.All(needle =>
-                c.TargetName.Contains(needle, StringComparison.OrdinalIgnoreCase)))
-            .OrderByDescending(c => c.LastWritten)
-            .FirstOrDefault();
     }
 
     private static DateTime FileTimeToDateTime(FILETIME fileTime)
@@ -111,7 +104,7 @@ public static class WindowsCredentialManager
         public IntPtr TargetName;
         public IntPtr Comment;
         public FILETIME LastWritten;
-        public int CredentialBlobSize;
+        public uint CredentialBlobSize;
         public IntPtr CredentialBlob;
         public int Persist;
         public int AttributeCount;
@@ -121,8 +114,9 @@ public static class WindowsCredentialManager
     }
 
     [DllImport("Advapi32.dll", EntryPoint = "CredEnumerateW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CredEnumerate(string? filter, int flags, out int count, out IntPtr pCredentials);
 
-    [DllImport("Advapi32.dll", EntryPoint = "CredFree", SetLastError = true)]
+    [DllImport("Advapi32.dll", EntryPoint = "CredFree")]
     private static extern void CredFree(IntPtr credentials);
 }

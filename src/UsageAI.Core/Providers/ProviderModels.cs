@@ -2,8 +2,7 @@ namespace UsageAI.Providers;
 
 /// <summary>
 /// What happened the last time a provider was asked for its usage.
-/// Mirrors codenotch's philosophy: a failure becomes a visible, honest status
-/// rather than a fabricated number.
+/// A failure becomes a visible, honest status rather than a fabricated number.
 /// </summary>
 public enum ProviderStatus
 {

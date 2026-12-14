@@ -4,8 +4,7 @@ namespace UsageAI.Interop;
 
 /// <summary>
 /// .NET's <see cref="System.Diagnostics.Process"/> does not expose a
-/// process's command-line arguments, so this reads them from WMI instead —
-/// the Windows equivalent of the original's <c>ps -Ao pid,command</c>.
+/// process's command-line arguments, so this reads them from WMI instead.
 /// </summary>
 public static class ProcessCommandLines
 {
