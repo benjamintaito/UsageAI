@@ -28,6 +28,73 @@ jobs:
       - name: Render panel with sample data
         run: dotnet run --project tools/UsageAI.Preview --configuration Release -- --render preview/flyout-sample.png
 
+      - name: Render README screenshots
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = Join-Path $env:GITHUB_WORKSPACE 'src/UsageAI/UsageAI.csproj'
+          $out = Join-Path $env:GITHUB_WORKSPACE 'preview'
+          $source = @'
+          #:project __PROJECT__
+          #:property TargetFramework=net10.0-windows
+          #:property UseWindowsForms=true
+          #:property OutputType=WinExe
+          using System.Drawing;
+          using System.Windows.Forms;
+          using UsageAI.Providers;
+          using UsageAI.UI;
+
+          Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+          Application.EnableVisualStyles();
+          var outDir = args[0];
+          var now = DateTimeOffset.Now;
+          LimitWindow W(string id, string label, double used, TimeSpan reset) => new(id, label, used, now + reset);
+          var readings = new List<ProviderSnapshot>
+          {
+              new("codex", "Codex", ProviderStatus.Ok, new[]
+              {
+                  W("primary", "Current session", .12, TimeSpan.FromMinutes(166)),
+                  W("secondary", "Weekly limit", .41, TimeSpan.FromDays(4.3)),
+              }),
+              new("claude-personal", "Claude Code (personal)", ProviderStatus.Ok, new[]
+              {
+                  W("session", "Current session", .74, TimeSpan.FromMinutes(97)),
+                  W("weekly_all", "Weekly limit", .58, TimeSpan.FromDays(2.6)),
+              }),
+              new("claude", "Claude Code (organization)", ProviderStatus.Ok, new[]
+              {
+                  W("session", "Current session", .93, TimeSpan.FromMinutes(38)),
+                  W("weekly_all", "Weekly limit", .71, TimeSpan.FromDays(5.2)),
+                  W("weekly_sonnet", "Weekly · Sonnet", .38, TimeSpan.FromDays(5.2)),
+              }),
+          };
+
+          using (var form = new FlyoutForm())
+          {
+              var work = Screen.PrimaryScreen!.WorkingArea;
+              form.ShowNear(new Point(work.Right - 30, work.Bottom), readings);
+              Application.DoEvents();
+              using var bitmap = new Bitmap(form.Width, form.Height);
+              form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+              bitmap.Save(Path.Combine(outDir, "panel.png"));
+          }
+
+          foreach (var (name, used) in new[] { ("low", .41), ("mid", .78), ("high", .93) })
+          {
+              var sample = new[] { new ProviderSnapshot("x", "x", ProviderStatus.Ok, new[] { W("s", "s", used, TimeSpan.FromHours(1)) }) };
+              using var icon = TrayIconRenderer.Render(sample);
+              using var bmp = icon.Icon.ToBitmap();
+              bmp.Save(Path.Combine(outDir, $"tray-{name}.png"));
+          }
+          '@
+          $dir = Join-Path $env:RUNNER_TEMP 'shots'
+          New-Item -ItemType Directory -Force $dir, $out | Out-Null
+          $file = Join-Path $dir 'shots.cs'
+          ($source -replace '(?m)^          ', '' -replace '__PROJECT__', $project) | Set-Content $file
+          dotnet run $file -- $out
+          if ($LASTEXITCODE -ne 0) { throw "render failed" }
+          Get-ChildItem $out
+
       - uses: actions/upload-artifact@v7
         with:
           name: panel-preview
