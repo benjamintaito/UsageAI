@@ -229,8 +229,8 @@ public sealed class AntigravityProvider : IUsageProvider, IDisposable
 
     private static Credential? ReadCredential()
     {
-        var stored = WindowsCredentialManager.FindByTargetContaining("gemini")
-                     ?? WindowsCredentialManager.FindByTargetContaining("antigravity");
+        var stored = WindowsCredentialManager.FindNewest(target => target.Contains("gemini", StringComparison.OrdinalIgnoreCase))
+                     ?? WindowsCredentialManager.FindNewest(target => target.Contains("antigravity", StringComparison.OrdinalIgnoreCase));
         if (stored is null) return null;
 
         var text = System.Text.Encoding.UTF8.GetString(stored.Blob);
