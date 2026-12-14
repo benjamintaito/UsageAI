@@ -1,3 +1,4 @@
+using UsageAI.Presentation;
 using UsageAI.Providers;
 
 namespace UsageAI.UI;
@@ -13,7 +14,9 @@ public static class TrayIconRenderer
 {
     public static Icon Render(IReadOnlyList<ProviderSnapshot> snapshots)
     {
-        var (fraction, hasReading) = HighestFraction(snapshots);
+        var highest = UsageText.HighestFraction(snapshots);
+        var fraction = highest ?? 0;
+        var hasReading = highest is not null;
         var hasProblem = snapshots.Any(s => s.Status is ProviderStatus.NeedsAuth or ProviderStatus.Error);
 
         using var bitmap = new Bitmap(32, 32);
@@ -49,55 +52,10 @@ public static class TrayIconRenderer
         // icon updated once a minute is not worth the DestroyIcon plumbing.
     }
 
-    public static string TooltipFor(IReadOnlyList<ProviderSnapshot> snapshots)
+    internal static Color BandColor(double fraction) => UsageBands.For(fraction) switch
     {
-        if (snapshots.Count == 0) return "UsageAI — waiting for the first reading…";
-
-        var lines = snapshots.Select(DescribeLine);
-        // NotifyIcon truncates tooltips beyond 127 characters on older
-        // Windows shells; keep it tight and let the flyout carry detail.
-        var text = string.Join(" · ", lines);
-        return text.Length > 120 ? text[..117] + "..." : text;
-    }
-
-    private static string DescribeLine(ProviderSnapshot snapshot)
-    {
-        var headline = snapshot.Windows.FirstOrDefault(w => w.Id == snapshot.HeadlineId) ?? snapshot.Windows.FirstOrDefault();
-        return snapshot.Status switch
-        {
-            ProviderStatus.Ok when headline?.UsedFraction is { } fraction =>
-                $"{snapshot.DisplayName} {fraction * 100:0}%",
-            ProviderStatus.Ok when headline?.UsedCount is { } count =>
-                $"{snapshot.DisplayName} {count}",
-            ProviderStatus.NeedsAuth => $"{snapshot.DisplayName}: sign in",
-            ProviderStatus.CredentialExpired => $"{snapshot.DisplayName}: pending",
-            ProviderStatus.RateLimited => $"{snapshot.DisplayName}: rate limited",
-            ProviderStatus.NothingMetered => $"{snapshot.DisplayName}: no data",
-            _ => $"{snapshot.DisplayName}: error",
-        };
-    }
-
-    private static (double fraction, bool hasReading) HighestFraction(IReadOnlyList<ProviderSnapshot> snapshots)
-    {
-        double? highest = null;
-        foreach (var snapshot in snapshots)
-        {
-            if (snapshot.Status != ProviderStatus.Ok) continue;
-            foreach (var window in snapshot.Windows)
-            {
-                if (window.UsedFraction is { } fraction && (highest is null || fraction > highest))
-                {
-                    highest = fraction;
-                }
-            }
-        }
-        return highest is { } value ? (Math.Clamp(value, 0, 1), true) : (0, false);
-    }
-
-    internal static Color BandColor(double fraction) => fraction switch
-    {
-        < 0.7 => Color.FromArgb(255, 88, 199, 122),
-        < 0.9 => Color.FromArgb(255, 240, 180, 60),
+        UsageBand.Normal => Color.FromArgb(255, 88, 199, 122),
+        UsageBand.Warning => Color.FromArgb(255, 240, 180, 60),
         _ => Color.FromArgb(255, 229, 83, 74),
     };
 }

@@ -76,12 +76,11 @@ public sealed class FlyoutForm : Form
             _rows.AutoScrollPosition = Point.Empty;
             foreach (var old in _rows.Controls.Cast<Control>().ToArray()) old.Dispose();
 
+            var now = DateTimeOffset.UtcNow;
             if (snapshots.Count == 0)
-                _rows.Controls.Add(MakeLabel("Waiting for the first reading…", _bodyFont, Color.Gainsboro, rowWidth));
-            foreach (var snapshot in snapshots
-                         .OrderBy(ProviderRank)
-                         .ThenBy(s => s.DisplayName, StringComparer.OrdinalIgnoreCase))
-                _rows.Controls.Add(BuildProviderRow(snapshot, rowWidth));
+                _rows.Controls.Add(MakeLabel(UsageText.Waiting, _bodyFont, Color.Gainsboro, rowWidth));
+            foreach (var snapshot in UsageText.InDisplayOrder(snapshots))
+                _rows.Controls.Add(BuildProviderRow(snapshot, rowWidth, now));
 
             var titleHeight = Scale(30);
             var contentHeight = _rows.Controls.Cast<Control>().Sum(c => c.Height + c.Margin.Vertical);
@@ -102,16 +101,7 @@ public sealed class FlyoutForm : Form
         }
     }
 
-    private static int ProviderRank(ProviderSnapshot snapshot) => snapshot.Id switch
-    {
-        "codex" => 0,
-        var id when id.StartsWith("claude-", StringComparison.Ordinal) => 1,
-        "claude" => 2,
-        "gemini" => 3,
-        _ => 100,
-    };
-
-    private Control BuildProviderRow(ProviderSnapshot snapshot, int width)
+    private Control BuildProviderRow(ProviderSnapshot snapshot, int width, DateTimeOffset now)
     {
         var panel = new Panel { Width = width, Margin = new Padding(0, Scale(5), 0, Scale(9)) };
         var name = MakeLabel(snapshot.DisplayName, _nameFont, Color.White, width);
@@ -121,7 +111,7 @@ public sealed class FlyoutForm : Form
             var y = name.Bottom + Scale(4);
             foreach (var window in snapshot.Windows)
             {
-                var text = MakeLabel(WindowLine(window), _bodyFont, Color.Gainsboro, width);
+                var text = MakeLabel(UsageText.WindowLine(window, now), _bodyFont, Color.Gainsboro, width);
                 text.Top = y;
                 panel.Controls.Add(text);
                 y = text.Bottom;
@@ -129,8 +119,9 @@ public sealed class FlyoutForm : Form
                 {
                     var bar = new UsageBar(fraction)
                     {
-                        Location = new Point(0, y + Scale(6)), Size = new Size(width, Scale(7)),
-                        AccessibleName = $"{snapshot.DisplayName}, {window.Label}: {Math.Clamp(fraction, 0, 1):P0} used",
+                        Location = new Point(0, y + Scale(6)),
+                        Size = new Size(width, Scale(7)),
+                        AccessibleName = $"{snapshot.DisplayName}, {window.Label}: {Math.Clamp(fraction, 0, 1) * 100:0}% used",
                     };
                     panel.Controls.Add(bar);
                     y = bar.Bottom;
@@ -149,71 +140,35 @@ public sealed class FlyoutForm : Form
             panel.Height = y + Scale(3);
             return panel;
         }
-        var status = StatusLine(snapshot);
-        var label = MakeLabel(status.text, _bodyFont, status.color, width);
+        var label = MakeLabel(UsageText.StatusLine(snapshot, now), _bodyFont, StatusColor(snapshot.Status), width);
         label.Top = name.Bottom + Scale(4);
         panel.Controls.Add(label);
-        var bottom = label.Bottom;
-        panel.Height = bottom + Scale(3);
+        panel.Height = label.Bottom + Scale(3);
         return panel;
     }
-
-    private static string WindowLine(LimitWindow window)
-    {
-        var value = window.UsedFraction is { } fraction && double.IsFinite(fraction)
-            ? $"{Math.Clamp(fraction, 0, 1) * 100:0}% used"
-            : window.UsedCount is { } count ? $"{count} today" : "No percentage available";
-        var reset = window.ResetsAt is { } at ? $" · resets {FormatRelative(at)}" : "";
-        return $"{window.Label}: {value}{reset}";
-    }
-
-    private static LimitWindow? Headline(ProviderSnapshot snapshot) =>
-        snapshot.Windows.FirstOrDefault(w => w.Id == snapshot.HeadlineId) ?? snapshot.Windows.FirstOrDefault();
 
     private Label MakeLabel(string text, Font font, Color color, int width)
     {
         var label = new Label
         {
-            Text = text, Font = font, ForeColor = color, AutoSize = false,
-            UseMnemonic = false, Margin = Padding.Empty, Width = width,
+            Text = text,
+            Font = font,
+            ForeColor = color,
+            AutoSize = false,
+            UseMnemonic = false,
+            Margin = Padding.Empty,
+            Width = width,
         };
         label.Height = TextRenderer.MeasureText(text, font, new Size(width, int.MaxValue),
             TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl).Height + Scale(2);
         return label;
     }
 
-    private static (string text, Color color) StatusLine(ProviderSnapshot snapshot)
+    private static Color StatusColor(ProviderStatus status) => status switch
     {
-        if (snapshot.Status == ProviderStatus.RateLimited && snapshot.NextAttemptAt is { } next)
-        {
-            var wait = next - DateTimeOffset.UtcNow;
-            var minutes = Math.Max(1, Math.Ceiling(wait.TotalMinutes));
-            return ($"Usage check temporarily rate-limited (429).\nThis does not mean your quota is exhausted.\nNext attempt in {minutes:0} min.",
-                Color.FromArgb(230, 200, 120));
-        }
-        if (snapshot.Status == ProviderStatus.Ok)
-        {
-            var headline = Headline(snapshot);
-            if (headline is null) return ("No usage windows reported", Color.Gainsboro);
-            var reset = headline.ResetsAt is { } at ? $" · resets {FormatRelative(at)}" : "";
-            var value = headline.UsedFraction is { } fraction && double.IsFinite(fraction)
-                ? $"{Math.Clamp(fraction, 0, 1) * 100:0}% used"
-                : headline.UsedCount is { } count ? $"{count} today" : "No percentage available";
-            return ($"{headline.Label}: {value}{reset}", Color.Gainsboro);
-        }
-        return (snapshot.Message ?? "No data", snapshot.Status == ProviderStatus.Error
-            ? Color.FromArgb(229, 120, 120) : Color.FromArgb(230, 200, 120));
-    }
-
-    private static string FormatRelative(DateTimeOffset at)
-    {
-        var delta = at - DateTimeOffset.Now;
-        if (delta <= TimeSpan.Zero) return "soon";
-        if (delta.TotalMinutes < 1) return "in less than 1m";
-        if (delta.TotalHours < 1) return $"in {(int)delta.TotalMinutes}m";
-        if (delta.TotalDays < 1) return $"in {(int)delta.TotalHours}h";
-        return $"in {(int)delta.TotalDays}d";
-    }
+        ProviderStatus.Error => Color.FromArgb(229, 120, 120),
+        _ => Color.FromArgb(230, 200, 120),
+    };
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {

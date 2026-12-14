@@ -1,3 +1,4 @@
+using UsageAI.Presentation;
 using UsageAI.Providers;
 using UsageAI.UI;
 
@@ -45,7 +46,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _trayIcon = new NotifyIcon
         {
             Icon = SystemIcons.Application,
-            Text = "UsageAI — waiting for the first reading…",
+            Text = UsageText.TooltipWaiting,
             Visible = true,
             ContextMenuStrip = menu,
         };
@@ -85,7 +86,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _trayIcon.Icon = TrayIconRenderer.Render(snapshots);
         previousIcon?.Dispose();
 
-        _trayIcon.Text = TrayIconRenderer.TooltipFor(snapshots);
+        _trayIcon.Text = UsageText.Tooltip(snapshots);
 
         if (_flyout.IsHandleCreated && _flyout.Visible)
         {
