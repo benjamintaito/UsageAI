@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore UsageAI.sln
+
+      - name: Build
+        run: dotnet build UsageAI.sln --configuration Release --no-restore -warnaserror
+
+      - name: Test
+        run: dotnet test tests/UsageAI.Core.Tests/UsageAI.Core.Tests.csproj --configuration Release --no-build
+
+      # These tests create WinForms controls and GDI+ bitmaps, so they depend
+      # on the runner's desktop session. Until they have a track record on
+      # hosted runners, a failure here is reported without failing the build.
+      - name: Test (WinForms)
+        continue-on-error: true
+        run: dotnet test tests/UsageAI.Tests/UsageAI.Tests.csproj --configuration Release --no-build
